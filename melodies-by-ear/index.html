@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.267</title>
+<title>Melodies by Ear v0.268</title>
 <style>
   :root {
     --paper: #F3F5F6;
@@ -1579,7 +1579,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.267</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.268</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -1645,6 +1645,7 @@
       <div class="undo-btns">
         <button class="chipbtn" id="msUndo" data-s="ui.undo"></button>
         <button class="chipbtn" id="msRedo" data-s="ui.redo"></button>
+        <button class="chipbtn" id="msClear" data-s="ui.clear"></button>   <!-- v0.268 -->
       </div>
       <textarea id="msText" rows="16" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
       <div class="mine-btns">
@@ -2920,6 +2921,7 @@ const STRINGS = {
     "cat_mine": "My songs",
     "undo": "Undo",
     "redo": "Redo",
+    "clear": "Clear",
     "sound": "Sound",
     "startFrom": "Start from",
     "steadyTone": "Steady tone",
@@ -3892,6 +3894,7 @@ const STRINGS = {
     "copyBars": "bars {a}–{b}",
     "copyPart": "{name}, {bars}",
     "pasteDecoded": "The pasted text came in URL-encoded (%20 for each space, %0A for each line break), so it was decoded first.",
+    "cleared": "Cleared. Undo brings the text back.",
     "copiedBuiltIn": "Copied {song} into My songs as “{title}”. Change it here, tap Check, then Open this song to hear it.",
     "copiedBroken": "Copied, but the copy has mistakes (the app’s own; please report them):"
   },
@@ -14182,6 +14185,10 @@ function loadSongbookSong(id, opt) {
 const MY_SONGS_STORE = "phrase-parrot-mysongs-v1";
 // Repeats: "skip" when a song plays each repeated part once (v0.164); nothing = play them
 const REPEATS_STORE = "phrase-parrot-repeats-v1";
+// v0.268 (Lynn, chat #46): "Sing it as a round" is each song's own: off the first time a
+// song opens (so a round plays as one voice, as you'd expect), on if you turned it on there.
+// (Before, one switch for all songs: on for one round meant on for every round.)
+const ROUND_STORE = "phrase-parrot-round-v1";
 const MY_TIMES = { "2/4": [4, 2], "3/4": [6, 2], "4/4": [8, 2], "5/4": [10, 2], "2/2": [8, 4], "6/8": [6, 3], "9/8": [9, 3], "12/8": [12, 3] };
 const MY_BEAT_NAMES = { 2: "quarter-note", 3: "dotted-quarter-note", 4: "half-note" };
 const MY_NOTE_TOKEN = /^\(?[a-z]+[',]*:\d+(\.\d+)?(\/\d+)?~?\)?$/;
@@ -17308,6 +17315,7 @@ const SAVED_KEYS = [
   { base: FIND_OPEN_STORE,                 perSong: false, backup: false },   // the phrase Open goes to (v0.193), for one reload
   { base: CHORD_SET_STORE,                 perSong: true,  backup: true,  json: false },   // Traditional or Modern chords (v0.121)
   { base: REPEATS_STORE,                   perSong: true,  backup: true,  json: false },   // Repeats: Skip them (v0.164)
+  { base: ROUND_STORE,                     perSong: true,  backup: true,  json: false },   // Sing it as a round: on for this song (v0.268)
   { base: "phrase-parrot-ab-v1",           perSong: true,  backup: true,  json: true },
   { base: "phrase-parrot-parts-v1",        perSong: true,  backup: true,  json: true },    // the line you sing, and those that play with it (v0.237)
   { base: "phrase-parrot-v1",              perSong: true,  backup: false },   // the drill's place in its shuffle
@@ -19373,6 +19381,11 @@ function onLineChange(el) {
 function followTo(el, instant) {
   if (!el || !$("followLine").checked || !$("allDetails").open || !$("alongPanel").open) return;     // (v0.223: not while Play along is folded)
   if (!instant && performance.now() < handScrollUntil) return;
+  // v0.268 (Lynn, chat #46: My songs kept scrolling by itself, so she couldn't reach the top of
+  // the box): a melody still playing behind another screen moved the page at each new line. Now
+  // it follows only while its line shows (not on another screen), and never while you type.
+  if (!el.getClientRects().length) return;
+  if (typingInBox()) return;
   // Every playing line sits in the same spot: near the top of the screen,
   // with just enough room above it for a "Verse 1" or "Chorus" heading, so
   // the lines ahead fill the rest of the screen. Only at the end of the song,
@@ -19381,6 +19394,14 @@ function followTo(el, instant) {
   const top = el.getBoundingClientRect().top + window.scrollY - LINE_TOP;
   const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   window.scrollTo({ top: Math.max(0, top), behavior: reduce || instant ? "auto" : "smooth" });
+}
+
+// Is a text box (where you type) the one in use?
+function typingInBox() {
+  const a = document.activeElement;
+  if (!a || a === document.body) return false;
+  if (a.isContentEditable || a.tagName === "TEXTAREA") return true;
+  return a.tagName === "INPUT" && /^(text|search|email|url|number|tel|password)$/.test(a.type);
 }
 
 function showDock(mode, where) {
@@ -21881,6 +21902,21 @@ function makeUndo(box, undoBtn, redoBtn, onChange) {
     commit, render
   };
 }
+// A Clear button for a text box with Undo (a general component, v0.268): empties the
+// box as one undoable step (Undo brings the text back), then puts you in the box.
+// Greyed out while the box is empty.
+function addClearButton(box, btn, undo, say) {
+  const render = () => { btn.disabled = box.value === ""; };
+  btn.addEventListener("click", () => {
+    if (box.value === "") return;
+    undo.set("");
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.focus();
+    say();
+  });
+  box.addEventListener("input", render);
+  return { render };
+}
 // Shows one of my sets in the box (null: an empty box for a first set).
 function showSet(id) {
   const st = readLyricSets().find(x => x.id === id) || null;
@@ -22922,7 +22958,7 @@ for (const [name, [main, copy]] of Object.entries(LEVEL_IDS)) {
   $(copy).addEventListener("change", () => { $(main).value = $(copy).value; renderLevel(name); savePrefs(); });
 }
 
-const prefIds = ["drillOrder", "layout", "screenView", "alongMoreOpen", "alongShowOpen", "drillMoreOpen", "drillOpen", "metroOpen", "alongOpen", "notesOpen", "alongChords", "alongBubbles", "beatCount", "beatEighths", "drillBeat", "drillBeatEighths", "drillMode", "cueType", "alongNotes", "hideLyrics", "autoPhraseName", "followLine", "visDelay", "countIn", "clickAll", "loop", "autoReveal", "doFirst", "melodyLevel", "clickLevel", "partsLevel", "partsSound", "partsFade", "drillWith", "drillNoteFirst", "drillNoteMelody", "timbre", "fineTune", "lyricSet", "showMeaning", "autoLyrics", "drillVerse", "seqSel", "tuneInst", "tuneSound", "chorusMode", "songSel", "tuneVol", "legato", "talkOn", "talkSay", "talkSwing", "talkSpeed", "talkVol", "talkNudge", "talkAccent", "talkSqueeze", "talkClick", "alongMelody", "metroMeter", "wakeOn", "theme", "minorWay", "noteShapes", "barLines", "rhythmShow", "warmShow", "warmSet", "warmMode", "warmDoFirst", "chordStyle", "chordSimple", "chordKey", "showHolds", "catSel", "mapOpen", "filterDiatonic", "instNotes", "ownLow", "ownHigh", "ownNotes", "pianoOpen", "fretOpen", "fbLight", "vpSyl", "vpLayoutC", "vpSound", "vpLight", "vpLitLook", "vpColors", "vpColorSet", "vpColorBy", "vpColorLook", "madeLength", "madeSixteenths", "madeBigLeaps", "madeWarm", "madeScale", "madeMeter", "madeBlue", "madeTopOn", "madeTop", "madeSwing", "findOpen", "findKind", "findIv", "findEnd", "findWhere", "findUneven", "findRepeats", "findIvMin", "findEndMin", "roundOn", "roundVoices", "roundMe", "roundTimes", "roundSound", "roundLevel"];
+const prefIds = ["drillOrder", "layout", "screenView", "alongMoreOpen", "alongShowOpen", "drillMoreOpen", "drillOpen", "metroOpen", "alongOpen", "notesOpen", "alongChords", "alongBubbles", "beatCount", "beatEighths", "drillBeat", "drillBeatEighths", "drillMode", "cueType", "alongNotes", "hideLyrics", "autoPhraseName", "followLine", "visDelay", "countIn", "clickAll", "loop", "autoReveal", "doFirst", "melodyLevel", "clickLevel", "partsLevel", "partsSound", "partsFade", "drillWith", "drillNoteFirst", "drillNoteMelody", "timbre", "fineTune", "lyricSet", "showMeaning", "autoLyrics", "drillVerse", "seqSel", "tuneInst", "tuneSound", "chorusMode", "songSel", "tuneVol", "legato", "talkOn", "talkSay", "talkSwing", "talkSpeed", "talkVol", "talkNudge", "talkAccent", "talkSqueeze", "talkClick", "alongMelody", "metroMeter", "wakeOn", "theme", "minorWay", "noteShapes", "barLines", "rhythmShow", "warmShow", "warmSet", "warmMode", "warmDoFirst", "chordStyle", "chordSimple", "chordKey", "showHolds", "catSel", "mapOpen", "filterDiatonic", "instNotes", "ownLow", "ownHigh", "ownNotes", "pianoOpen", "fretOpen", "fbLight", "vpSyl", "vpLayoutC", "vpSound", "vpLight", "vpLitLook", "vpColors", "vpColorSet", "vpColorBy", "vpColorLook", "madeLength", "madeSixteenths", "madeBigLeaps", "madeWarm", "madeScale", "madeMeter", "madeBlue", "madeTopOn", "madeTop", "madeSwing", "findOpen", "findKind", "findIv", "findEnd", "findWhere", "findUneven", "findRepeats", "findIvMin", "findEndMin", "roundVoices", "roundMe", "roundTimes", "roundSound", "roundLevel"];
 // v0.178: each window saves only the settings changed in it since it last saw them; the others are
 // written as they are in storage now. So another window or tab of the app, opened earlier, can't
 // write its older values over a newer sync or setting (Lynn's lost sync). A setting not yet in
@@ -23263,6 +23299,10 @@ refreshChords();
 warmStart();
 for (const b of BACKUPS) b.render(true);
 renderLevel("melody"); renderLevel("click"); renderLevel("voices"); renderLevel("parts");
+$("roundOn").checked = !!songRound() && storeGet(songKey(ROUND_STORE)) === "on";     // v0.268: this song's own
+$("roundOn").addEventListener("change", () => {
+  if ($("roundOn").checked) storeSet(songKey(ROUND_STORE), "on"); else storeRemove(songKey(ROUND_STORE));
+});
 if (songRound()) {          // v0.233: saved round choices that don't fit this song fall back
   ensureOption($("roundVoices"), String(songRound().voices));
   fillRoundMe();
@@ -24607,6 +24647,8 @@ function copyBuiltInSong() {
 }
 const songUndo = makeUndo($("msText"), $("msUndo"), $("msRedo"));
 fixEncodedPaste($("msText"), msSay);     // v0.266
+const songClear = addClearButton($("msText"), $("msClear"), songUndo, () => msSay(T("mysongs.cleared")));     // v0.268
+for (const b of ["msUndo", "msRedo"]) $(b).addEventListener("click", () => songClear.render());
 $("msSel").addEventListener("change", () => {
   const want = $("msSel").value;
   if (!msOkToLeave()) { $("msSel").value = msCurrent || ""; return; }
