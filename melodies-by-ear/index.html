@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.265</title>
+<title>Melodies by Ear v0.267</title>
 <style>
   :root {
     --paper: #F3F5F6;
@@ -1579,7 +1579,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.265</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.267</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -3891,6 +3891,7 @@ const STRINGS = {
     "copyBar": "bar {a}",
     "copyBars": "bars {a}–{b}",
     "copyPart": "{name}, {bars}",
+    "pasteDecoded": "The pasted text came in URL-encoded (%20 for each space, %0A for each line break), so it was decoded first.",
     "copiedBuiltIn": "Copied {song} into My songs as “{title}”. Change it here, tap Check, then Open this song to hear it.",
     "copiedBroken": "Copied, but the copy has mistakes (the app’s own; please report them):"
   },
@@ -4419,6 +4420,36 @@ const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 // nothing, so pasted lines look run together. This turns them all into normal
 // newlines. If a normal newline was also typed right next to one, the pair
 // counts as a single line break, so lines don't end up double-spaced.
+// v0.266: text pasted on an iPhone can arrive URL-encoded, all on one line ("X:%201%0AT:%20My%20song…"; Lynn, chat #46:
+// a song text from Google AI that started "X: 1"; iOS seems to take a text starting with a word and a colon for a link).
+// Returns the text decoded, or null when it doesn't look encoded: no line breaks of its own, and an encoded line break
+// (%0A, %0D) or at least two encoded spaces (%20). Only runs of %XX are decoded, so a lone "%" stays; a "+" is a space
+// only when the text has no spaces of its own (form encoding). Decoded at most twice (text encoded twice).
+function decodeIfUrlEncoded(text) {
+  const t = String(text);
+  const looksEncoded = x => !/[\n\r\u2028\u2029]/.test(x) && (/%0[ad]/i.test(x) || (x.match(/%20/g) || []).length >= 2);
+  if (!looksEncoded(t)) return null;
+  let out = t;
+  for (let i = 0; i < 2 && looksEncoded(out); i++) {
+    const plus = /\s/.test(out) ? out : out.replace(/\+/g, " ");
+    out = plus.replace(/(?:%[0-9a-f]{2})+/gi, run => { try { return decodeURIComponent(run); } catch (e) { return run; } });
+  }
+  return out === t ? null : out;
+}
+// A text box whose pasted text is decoded when it came in URL-encoded (one component, used by My songs and My lyrics):
+// the decoded text goes in where the paste would have, as an input (so Undo, line-break fixing and "unsaved" see it),
+// and say() tells the user what happened. Text that doesn't look encoded pastes as usual.
+function fixEncodedPaste(box, say) {
+  box.addEventListener("paste", e => {
+    const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+    const fixed = text ? decodeIfUrlEncoded(text) : null;
+    if (fixed === null) return;
+    e.preventDefault();
+    box.setRangeText(fixed, box.selectionStart, box.selectionEnd, "end");
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    say(T("mysongs.pasteDecoded"));
+  });
+}
 function normalizeBreaks(text) {
   return String(text)
     .replace(/\r\n/g, "\n")
@@ -22714,6 +22745,7 @@ $("mySetName").addEventListener("input", () => { $("myFileName").value = fileNam
 $("myExport").addEventListener("click", exportMyLyrics);
 $("myCopy").addEventListener("click", copyMyLyrics);
 const lyricsUndo = makeUndo($("myLyrics"), $("myUndo"), $("myRedo"));
+fixEncodedPaste($("myLyrics"), lyricsSay);     // v0.266
 // Fix line breaks as soon as you paste or type, keeping the cursor in place
 $("myLyrics").addEventListener("input", () => {
   const ta = $("myLyrics");
@@ -24574,6 +24606,7 @@ function copyBuiltInSong() {
   msSay(T("mysongs.copiedBuiltIn", { song: SONG.title, title: a.title }), "ok");
 }
 const songUndo = makeUndo($("msText"), $("msUndo"), $("msRedo"));
+fixEncodedPaste($("msText"), msSay);     // v0.266
 $("msSel").addEventListener("change", () => {
   const want = $("msSel").value;
   if (!msOkToLeave()) { $("msSel").value = msCurrent || ""; return; }
