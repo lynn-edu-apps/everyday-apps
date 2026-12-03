@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.309</title>
+<title>Melodies by Ear v0.311</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1601,10 +1601,13 @@
   svg.stf-svg { position: absolute; left: 0; top: 0; overflow: visible; fill: currentColor; pointer-events: none; }
   .stf-svg .stf-lines { opacity: .75; }
   .stf-svg .stf-on { fill: var(--teal); }
+  #alongNotesForced.warn { color: var(--warn); font-weight: 600; }   /* v0.310 */
   /* v0.308: Color the notes (--c, --ce, --ct set per note from --nc0…11) and letter names */
-  .stf-svg .stf-nc { fill: var(--c); stroke: var(--ce); stroke-width: 1px; vector-effect: non-scaling-stroke; }
-  .stf-svg .stf-nc-in { fill: var(--c); }
-  .stf-svg .stf-on .stf-nc { stroke: var(--teal); stroke-width: 3px; }
+  /* v0.311 (Lynn, chat #55, mock-ups v2 and v3): filled heads in full color with a black outline; half and whole notes
+     a ring in the color with a hairline black edge; a playing head keeps its color, ringed teal */
+  .stf-svg .stf-nc { fill: var(--c); stroke: currentColor; stroke-width: 1.4px; vector-effect: non-scaling-stroke; }
+  .stf-svg .stf-nc-ring { fill: var(--c); stroke: currentColor; stroke-width: 0.7px; vector-effect: non-scaling-stroke; }
+  .stf-svg .stf-on .stf-nc, .stf-svg .stf-on .stf-nc-ring { stroke: var(--teal); stroke-width: 3px; }
   .stf-svg .stf-lt { font: 700 11px system-ui, -apple-system, sans-serif; }
   .stf-svg .stf-lt-tag { fill: var(--c); stroke: var(--ce); stroke-width: 0.8px; }
   .stf-svg .stf-lt-tag + .stf-lt { fill: var(--ct); }
@@ -1643,7 +1646,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.309</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.311</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -2914,6 +2917,7 @@ const STRINGS = {
     "beatQuarters": "Count every quarter note, not just the beats",
     "listOr": "{list} or {last}",
     "alongNotesForced": "With the lyrics hidden, the notes always show.",
+    "alongNoWords": "No words to show: Settings → Lyrics → Lyrics to show is a set with no words for this song (an empty My lyrics?), so the notes show instead. Choose another set there.",
     "showHolds": "Show held syllables (a line after a syllable sung over more than one note)",
     "lowNotesHint": "Lower notes are automatically made louder and fuller, since ears and phone speakers hear low pitches more weakly.",
     "lyrics": "Lyrics",
@@ -3160,6 +3164,7 @@ const STRINGS = {
     "lines1": "1 line",
     "linesN": "{n} lines",
     "mySetName": "My lyrics",
+    "mySetNone": "My lyrics (none yet)",
     "mySetsHeading": "My lyric sets",
     "newSet": "New set",
     "newSetName": "New lyrics {n}",
@@ -21840,9 +21845,8 @@ function staffDraw(box) {
     for (let q = -2; q >= pl.p; q -= 2) rect(s, sys[s].g, P.hx - 0.4 * S, yOf(q) - 0.6, hw + 0.8 * S, 1.2);
     for (let q = 10; q <= pl.p; q += 2) rect(s, sys[s].g, P.hx - 0.4 * S, yOf(q) - 0.6, hw + 0.8 * S, 1.2);
     if (acc[k] != null) { const n = STAFF_ACC_GLYPH[acc[k]]; glyph(s, g, n, P.hx - gw(n) - 2, y); }
-    if (colorsOn) {     // v0.308: a filled head in its color with a darker edge; an open one keeps its black ring, colored inside
-      if (hn === "noteheadBlack") glyph(s, g, hn, P.hx, y).setAttribute("class", "stf-nc");
-      else { add(g, "ellipse", { cx: r1(P.hx + hw / 2), cy: r1(y), rx: r1(hw * 0.4), ry: r1(S * 0.36), class: "stf-nc-in" }); glyph(s, g, hn, P.hx, y); }
+    if (colorsOn) {     // v0.308, v0.311: a filled head in its color, outlined; an open head's ring in its color (CSS .stf-nc, .stf-nc-ring)
+      glyph(s, g, hn, P.hx, y).setAttribute("class", hn === "noteheadBlack" ? "stf-nc" : "stf-nc-ring");   // v0.311: an open head's ring itself in the color
     } else glyph(s, g, hn, P.hx, y);
     if (pc.dot) add(g, "circle", { cx: r1(P.hx + hw + 0.5 * S), cy: r1(pl.p % 2 === 0 ? y - S / 2 : y), r: r1(0.2 * S) });
     if (up[k] === null) return;
@@ -22271,8 +22275,11 @@ function placeLyricChords(line, textEl, chips) {
 }
 // Fills in the lyrics under every Play along line, in place (the lines
 // themselves stay, so highlighting keeps working if this runs while playing).
+// v0.310: does Play along have words to show? Not with Hide the lyrics, an instrumental, or a Lyrics to show with no words
+// (Lynn, chat #55: an empty My lyrics left Words only and Words in bubbles blank, with no chips either, in every song)
+const alongLyricsOn = () => !$("hideLyrics").checked && !SONG.instrumental && lyricSets().length > 0;
 function renderAlongLyrics() {
-  const show = !$("hideLyrics").checked && !SONG.instrumental;
+  const show = alongLyricsOn();
   const view = notesView("along"), notesShown = !WORDS_VIEWS.includes(view) || !show;     // v0.295: Notes
   const hasChords = !!ACTIVE_CHORDS && $("chordStyle").value !== "off";
   const staffOn = staffMode("along") !== "off";   // v0.287: the staff shows the chords, and its own chips or words
@@ -22314,6 +22321,8 @@ function renderAlongLyrics() {
   $("allNotes").classList.toggle("lyrics-only", !notes);
   $("allNotes").classList.toggle("lyrics-chords", chordsAbove);
   $("alongNotesForced").hidden = show || !!SONG.instrumental || !WORDS_VIEWS.includes(view);
+  { const k = $("hideLyrics").checked ? "ui.alongNotesForced" : "ui.alongNoWords"; $("alongNotesForced").dataset.s = k; $("alongNotesForced").textContent = T(k); }
+  $("alongNotesForced").classList.toggle("warn", !$("hideLyrics").checked);
   rhythmRedrawAll();   // v0.206: the chips may have shown or hidden
   bcSoon();            // v0.224: the beat count's places
 }
@@ -25323,7 +25332,7 @@ function lyricChoices() {
   const list = [...Object.entries(builtInSets()).map(([k, st]) => [k, st.tab || st.name, st]),
     ...mine.map(st => [MY_SET_PREFIX + st.id, st.name, parseMyLyrics(st.text, st.name)])];
   // with no sets of my own yet, "My lyrics" still appears (it shows how to add some)
-  if (!mine.length) list.push([MY_SET_PREFIX, T("lyrics.mySetName"), null]);
+  if (!mine.length) list.push([MY_SET_PREFIX, T("lyrics.mySetNone"), null]);     // v0.311: marked, so a stray choice of it is easy to spot
   return list;
 }
 function lyricSets() {
@@ -25337,7 +25346,7 @@ function lyricSets() {
 function refreshLyricChoices() {
   const sel = $("lyricSet"), keep = sel.value;
   const list = lyricChoices();
-  sel.innerHTML = list.map(([v, , st]) => `<option value="${esc(v)}">${esc(st ? st.name : T("lyrics.mySetName"))}</option>`).join("") +
+  sel.innerHTML = list.map(([v, , st]) => `<option value="${esc(v)}">${esc(st ? st.name : T("lyrics.mySetNone"))}</option>`).join("") +
     (list.length > 1 ? `<option value="all">${T("lyrics.allOfThem")}</option>` : "");
   if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
 }
@@ -26709,7 +26718,7 @@ function alongMoreSummary() {
   ])];
 }
 function alongShowSummary() {
-  const lyrics = !$("hideLyrics").checked && !SONG.instrumental, view = notesView("along");
+  const lyrics = alongLyricsOn(), view = notesView("along");
   return foldJoin([
     WORDS_VIEWS.includes(view) && !lyrics ? viewLabel("none") : viewLabel(view),     // v0.295: Notes
     view === "staffWords" || (WORDS_VIEWS.includes(view) && lyrics) ? "" : lyrics ? T("fold.lyrics") : T("fold.noLyrics"),   // (v0.298: the words choices say it already)
@@ -27034,6 +27043,9 @@ const LYRICSET_BASE = "phrase-parrot-lyricset-v1", LYRICSET_STORE = songKey(LYRI
 const savedLyricSet = storeGet(LYRICSET_STORE);
 refreshLyricChoices();
 normalizeLyricChoice(savedLyricSet || (SAVED_PREFS && SAVED_PREFS.lyricSet) || "");
+// v0.311 (Lynn, chat #55): a choice with no words for this song (an empty My lyrics, chosen here or carried over from the
+// last song) falls back to the song's own words, so it never sticks and blanks every song. The saved choice is left as it was.
+if (!lyricSets().length) { const w = lyricChoices().find(c => c[2] && (c[2].verses.length || c[2].choruses.length)); if (w) $("lyricSet").value = w[0]; }
 const rememberLyricSet = () => storeSet(LYRICSET_STORE, $("lyricSet").value);
 $("lyricSet").addEventListener("change", rememberLyricSet);
 $("lyricBox").addEventListener("click", e => { if (e.target.closest(".ly-tab")) setTimeout(rememberLyricSet, 0); });
