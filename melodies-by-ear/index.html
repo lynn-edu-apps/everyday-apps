@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.313</title>
+<title>Melodies by Ear v0.314</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1665,7 +1665,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.313</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.314</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -18886,6 +18886,10 @@ function ensureAudio() {
 // alert: stop cleanly and start fresh on the next tap.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
+    // v0.314 (Lynn, chat #57: v0.313's Listen stopped with the screen off or another app in front, while the
+    // probe played on): Listen is made to play in the background (Android), so it's left playing, on the
+    // same engine (not marked for replacing). (Runs only after startup, so listenPlaying's let is set.)
+    if (listenPlaying()) { syncAwake(); return; }
     if (typeof wholeRun !== "undefined" && wholeRun) pauseWhole();
     else if (typeof stopAll === "function") stopAll();
     needsFresh = true;
@@ -19416,6 +19420,7 @@ const againLabel = () => cueMode() && !checkedThis ? T("drill.check") : T("ui.pl
 let LYRIC_PLAYS = [], lyricPlaying = null;
 let drillMelodyOn = false;        // v0.239: Phrase Parrot's ▶ The melody is playing
 let listenRun = null;            // Listen (v0.312): its playlist and place, and while playing its timer (see listenPlay)
+function listenPlaying() { return !!(listenRun && listenRun.timer); }     // v0.314
 let findPlayingAt = -1;          // Find in the songs (v0.193): the result playing (FIND_SHOWN's index), or -1
 function lyricPlayLook(entry) {
   const on = entry.q === lyricPlaying;
@@ -19461,7 +19466,7 @@ function setPlaying(on, kind) {
   document.querySelectorAll(".tstr").forEach(b => b.classList.toggle("on", !!(on && kind === "tune" && +b.dataset.midi === tuneMidi)));
 }
 function stopAll() {
-  if (listenRun && listenRun.timer) listenHalt();     // v0.312: any Stop or other Play pauses Listen at the line heard
+  if (listenPlaying()) listenHalt();     // v0.312: any Stop or other Play pauses Listen at the line heard
   activeNodes.forEach(s => {
     try { s.stop(); }
     catch (e) { if (e.name !== "InvalidStateError") reportError(T("err.audio", { where: "stop", msg: e.message })); }
@@ -23786,7 +23791,7 @@ function listenJump(i) {
 }
 // The menus changed: a new playlist (from its first song; stopped if it was playing)
 function listenReset() {
-  if (listenRun && listenRun.timer) stopAll();
+  if (listenPlaying()) stopAll();
   listenRun = null;
   renderListen();
 }
@@ -23862,12 +23867,12 @@ function listenSetup() {
   after.after(item);
 }
 listenSetup();
-$("listenPlay").addEventListener("click", () => { if (listenRun && listenRun.timer) stopAll(); else listenPlay(); });
+$("listenPlay").addEventListener("click", () => { if (listenPlaying()) stopAll(); else listenPlay(); });
 $("listenPrev").addEventListener("click", listenPrev);
 $("listenNextBtn").addEventListener("click", listenNextSong);
 $("listenOpen").addEventListener("click", listenOpen);
 $("listenCat").addEventListener("change", () => { savePrefs(); listenReset(); });
-$("listenWhat").addEventListener("change", () => { savePrefs(); if (!(listenRun && listenRun.timer)) renderListen(); });   // (playing: from the next song)
+$("listenWhat").addEventListener("change", () => { savePrefs(); if (!listenPlaying()) renderListen(); });   // (playing: from the next song)
 for (const id of ["listenGap", "listenEnd"]) $(id).addEventListener("change", () => { savePrefs(); renderListen(); });
 $("listenShow").addEventListener("change", () => { savePrefs(); renderListenLine(true); });
 // After Open: Play along starts from the phrase (once)
