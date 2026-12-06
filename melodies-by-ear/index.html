@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.317</title>
+<title>Melodies by Ear v0.321</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1346,6 +1346,14 @@
   .listen-check .fine { display: block; font-size: .8rem; color: var(--muted); }
   .listen-check.gone b { color: var(--warn); }
   .listen-check-btns { display: flex; gap: 8px; margin: 10px 0 4px; }
+  /* v0.318: a mark's note */
+  #listenMarkNote { margin-top: 8px; }
+  .listen-check { flex-wrap: wrap; justify-content: flex-end; }
+  .listen-check > span { flex-basis: 100%; }     /* v0.321: the buttons on a row of their own, under it */
+  .listen-check .lc-note { display: block; font-size: .88rem; color: var(--ink); white-space: pre-wrap; margin-top: 2px; }
+  .listen-note-edit { flex-basis: 100%; }
+  .listen-note-edit textarea { width: 100%; box-sizing: border-box; min-height: 4.5em; font: inherit; font-size: 16px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); }
+  .listen-note-edit div { display: flex; gap: 8px; margin-top: 6px; }
   .listen-btns { display: flex; justify-content: center; align-items: center; gap: 22px; margin: 16px 0 12px; }
   .listen-btn { width: 64px; height: 64px; border-radius: 50%; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
   .listen-btn.big { width: 80px; height: 80px; }
@@ -1682,7 +1690,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.317</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.321</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -1895,6 +1903,7 @@
         <p class="listen-next" id="listenNext"></p>
         <p class="listen-stalled" id="listenStalled" data-s="listen.stalled" hidden></p>   <!-- v0.315 -->
         <p class="listen-marked" id="listenMarked" aria-live="polite" hidden></p>   <!-- v0.317 -->
+        <button class="chipbtn" id="listenMarkNote" data-s="listen.addNote" hidden></button>   <!-- v0.318 -->
       </div>
       <div class="listen-btns">
         <button class="btn secondary listen-btn" id="listenPrev" data-s-aria-label="listen.prevAria"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2.5v14H6zM20 5v14L9.5 12z"/></svg></button>
@@ -1910,8 +1919,8 @@
       <h3 class="listen-choices" data-s="listen.choices"></h3>   <!-- v0.313: the card and buttons first -->
       <div><label for="listenCat" data-s="listen.songs"></label><select id="listenCat"></select></div>
       <div><label for="listenWhat" data-s="listen.what"></label><select id="listenWhat">
+        <option value="tune" data-s="listen.whatTune"></option>   <!-- v0.318: the default (Lynn) -->
         <option value="song" data-s="listen.whatSong"></option>
-        <option value="tune" data-s="listen.whatTune"></option>
       </select></div>
       <div><label for="listenOrder" data-s="listen.order"></label><select id="listenOrder">   <!-- v0.317 -->
         <option value="inorder" data-s="listen.orderIn"></option>
@@ -4504,13 +4513,20 @@ const STRINGS = {
     "doFirst": "Play do first (the home note), to set the key",
     "again": "↺ This line again",
     "mark": "✗ Mark to check",
-    "markHint": "Heard something wrong? Tap Mark: it notes the line you heard a moment ago, for the To check list below.",
+    "markHint": "Heard something wrong? Tap Mark: it notes the line you heard a moment ago, for the To check list below. You can add a note to say what was wrong, then or later.",
     "marked": "Marked: {title}, {place}.",
     "markNone": "Nothing to mark yet: tap ▶ first.",
     "checkHead": "To check ({n})",
     "checkHeadNone": "To check",
     "checkNone": "Nothing marked yet. While a song plays, tap ✗ Mark to check when something sounds wrong.",
     "checkOpen": "Open",
+    "addNote": "✎ Add a note",
+    "noteBtn": "✎ Note",
+    "noteAria": "A note for this mark",
+    "notePlaceholder": "What was wrong? (a wrong note, the wrong words, a rhythm…)",
+    "noteSave": "Save",
+    "noteCancel": "Cancel",
+    "checkLineNote": "{title}: {place} (marked {when}): {note}",
     "checkDelAria": "Remove this mark",
     "checkGone": "{title} (no longer in the app)",
     "checkCopy": "Copy the list",
@@ -21029,7 +21045,7 @@ function schedulePass(phrase, t, opt) {
 
 // What the user sees if the audio gets interrupted mid-play
 function onAudioInterrupted() {
-  if (listenPlaying()) { listenStalled(); return; }     // v0.315
+  if (listenPlaying()) return;     // v0.315; v0.318: Listen's tick waits for the engine (LISTEN_WAITS), then stalls
   if (wholeRun) { pauseWhole(); return; }
   if (!playing) return;
   stopAll();
@@ -23782,6 +23798,12 @@ const LISTEN_TICK_MS = 200, LISTEN_AHEAD = 3, LISTEN_GAPS = [2, 3, 5], LISTEN_GA
 // Mark notes the line heard this long before the tap (reaction time); slower speeds, in percent
 const LISTEN_PREV_TWICE_MS = 2500, LISTEN_REACTION = 2, LISTEN_SPEEDS = [100, 90, 80, 70, 60];
 const LISTEN_FROZEN_WALL = 1;     // v0.315: seconds of wall clock with (almost) no audio clock: the engine was stopped
+// v0.318 (Lynn, chat #58, iPhone: Listen as the first sound "says the sound has stopped" and ▶ didn't help;
+// a calendar notification's beep stopped it): an engine not running is waited for, start ms when it hasn't
+// played yet (a new engine on an iPhone starts "suspended" and takes a moment), resume ms after it has (an
+// interruption: a beep, a call); it's asked to resume on every tick, and when it runs again Listen goes on
+// from the line heard on the same engine. Only after that is it a stall. (An object, so tests can shorten it.)
+const LISTEN_WAITS = { start: 5000, resume: 30000 };
 const isAppleMobile = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const listenAvailable = () => /Android/i.test(navigator.userAgent) || isAppleMobile();
 function listenSongIds() {
@@ -23818,6 +23840,7 @@ function listenPlay() {
   if (!L.ids.length) { renderListen(); return; }
   listenLoadAt(L.i, L.line, soundStart(0.15));
   L.stalled = false; $("listenStalled").hidden = true;
+  L.waitSince = null; L.ranOnce = false;     // v0.318
   L.clock = { wall: performance.now(), audio: ctx.currentTime };
   L.timer = setInterval(listenTick, LISTEN_TICK_MS);
   setPlaying(true, "listen");
@@ -23845,7 +23868,19 @@ function listenTick() {
   // v0.315: stopped by the phone or the system (engine not running, or its clock stood still)?
   const wall = performance.now(), wallGap = (wall - L.clock.wall) / 1000, audioGap = now - L.clock.audio;
   L.clock = { wall, audio: now };
-  if (ctx.state !== "running" || (wallGap > LISTEN_FROZEN_WALL && audioGap < wallGap * 0.2)) { listenStalled(); return; }
+  if (ctx.state !== "running") {        // v0.318: wait for it (starting, or interrupted), asking it to resume
+    if (L.waitSince == null) L.waitSince = wall;
+    if (ctx.state !== "closed") ctx.resume().catch(() => {});     // (a refusal just means wait on)
+    if (ctx.state === "closed" || wall - L.waitSince > (L.ranOnce ? LISTEN_WAITS.resume : LISTEN_WAITS.start)) listenStalled();
+    return;
+  }
+  if (L.waitSince != null) {
+    L.waitSince = null;
+    if (L.ranOnce) { listenGoOnHere(); return; }     // back after an interruption: from the line heard
+    L.clock = { wall, audio: now }; L.t = Math.max(L.t, now + 0.15);
+  }
+  L.ranOnce = true;
+  if (wallGap > LISTEN_FROZEN_WALL && audioGap < wallGap * 0.2) { listenStalled(); return; }
   if (L.next < lines.length && L.t < now + 0.05) L.t = now + 0.15;     // fell behind: on from here, not every missed note at once (v0.317: only with lines still to come; the gap after a song's last line counts from its end)
   while (L.next < lines.length && L.t - now < LISTEN_AHEAD) {
     activeNodes = activeNodes.slice(-400);
@@ -23882,6 +23917,14 @@ function listenAdvance(at) {
 }
 // v0.315: the sound was stopped from outside (the phone in the background, a call): pause at the line heard,
 // say so on the card, and make a fresh engine on the next ▶
+// v0.318: the engine runs again after an interruption: go on from the line heard, on the same engine
+// (it proved itself; on an iPhone a new one couldn't start without a tap)
+function listenGoOnHere() {
+  stopAll();                 // (→ listenHalt: the line heard is kept)
+  needsFresh = false;        // (the engine's interruption report asked for a new one)
+  lastCheck = { wall: performance.now(), audio: ctx.currentTime };     // (the pause isn't a frozen engine)
+  listenPlay();
+}
 function listenStalled() {
   const L = listenRun;
   stopAll();                 // (→ listenHalt: the line heard is kept)
@@ -23952,22 +23995,41 @@ function listenMark() {
   const list = listenChecks();
   list.push({ song: L.song.sg.id, title: L.song.sg.title, kind: p.kind, verse: p.verse, k: p.k, place: p.id, at: new Date().toISOString() });
   storeSet(LISTEN_CHECK_STORE, JSON.stringify(list));
-  listenSayMarked(T("listen.marked", { title: L.song.sg.title, place: p.id }));
+  listenSayMarked(T("listen.marked", { title: L.song.sg.title, place: p.id }), true);
   renderListenChecks();
 }
-function listenSayMarked(text) {
+function listenSayMarked(text, marked) {
   $("listenMarked").textContent = text;
   $("listenMarked").hidden = !text;
+  $("listenMarkNote").hidden = !marked;     // v0.318: Add a note, for the mark just made
 }
+// v0.318: the mark whose note is being written (its index in the list), or -1
+let listenNoteAt = -1;
+function listenEditNote(j) {
+  listenNoteAt = j;
+  renderListenChecks();
+  const box = document.querySelector("#listenChecks textarea");
+  if (!box) throw new Error("To check: no note box for mark " + j);
+  box.scrollIntoView({ block: "center" });
+  box.focus();
+}
+$("listenMarkNote").addEventListener("click", () => {
+  const n = listenChecks().length;
+  if (n) listenEditNote(n - 1);
+});
 const listenWhen = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
 function renderListenChecks() {
   const list = listenChecks();
   $("listenCheckHead").textContent = list.length ? T("listen.checkHead", { n: list.length }) : T("listen.checkHeadNone");
   $("listenChecks").innerHTML = !list.length ? `<p class="hint">${esc(T("listen.checkNone"))}</p>` : list.map((c, j) => {
     const here = !!SONGS[c.song];
-    return `<div class="listen-check${here ? "" : " gone"}"><span><b>${esc(here ? SONGS[c.song].title : T("listen.checkGone", { title: c.title }))}</b> · ${esc(c.place)}<span class="fine">${esc(listenWhen(c.at))}</span></span>`
+    const edit = j === listenNoteAt ? `<div class="listen-note-edit"><textarea aria-label="${esc(T("listen.noteAria"))}" placeholder="${esc(T("listen.notePlaceholder"))}">${esc(c.note || "")}</textarea>`
+      + `<div><button class="btn primary" data-lcsave="${j}">${esc(T("listen.noteSave"))}</button><button class="btn secondary" data-lccancel="${j}">${esc(T("listen.noteCancel"))}</button></div></div>` : "";
+    return `<div class="listen-check${here ? "" : " gone"}"><span><b>${esc(here ? SONGS[c.song].title : T("listen.checkGone", { title: c.title }))}</b> · ${esc(c.place)}`
+      + (c.note ? `<span class="lc-note">${esc(c.note)}</span>` : "") + `<span class="fine">${esc(listenWhen(c.at))}</span></span>`
+      + `<button class="chipbtn" data-lcnote="${j}">${esc(T("listen.noteBtn"))}</button>`
       + `<button class="chipbtn" data-lcopen="${j}"${here ? "" : " disabled"}>${esc(T("listen.checkOpen"))}</button>`
-      + `<button class="chipbtn" data-lcdel="${j}" aria-label="${esc(T("listen.checkDelAria"))}">✕</button></div>`;
+      + `<button class="chipbtn" data-lcdel="${j}" aria-label="${esc(T("listen.checkDelAria"))}">✕</button>${edit}</div>`;
   }).join("");
   $("listenCheckCopy").disabled = $("listenCheckClear").disabled = !list.length;
 }
@@ -23980,7 +24042,21 @@ $("listenChecks").addEventListener("click", e => {
     if (!c) throw new Error("To check: no mark " + b.dataset.lcopen);
     stopAll();
     openSongAtLine(c.song, { kind: c.kind, verse: c.verse, k: c.k });
+  } else if (b.dataset.lcnote != null) {     // v0.318: a note
+    listenEditNote(+b.dataset.lcnote);
+  } else if (b.dataset.lcsave != null) {
+    const c = list[+b.dataset.lcsave], box = b.closest(".listen-note-edit").querySelector("textarea");
+    if (!c) throw new Error("To check: no mark " + b.dataset.lcsave);
+    const note = box.value.trim();
+    if (note) c.note = note; else delete c.note;
+    storeSet(LISTEN_CHECK_STORE, JSON.stringify(list));
+    listenNoteAt = -1;
+    renderListenChecks();
+  } else if (b.dataset.lccancel != null) {
+    listenNoteAt = -1;
+    renderListenChecks();
   } else if (b.dataset.lcdel != null) {
+    listenNoteAt = -1;
     list.splice(+b.dataset.lcdel, 1);
     if (list.length) storeSet(LISTEN_CHECK_STORE, JSON.stringify(list)); else storeRemove(LISTEN_CHECK_STORE);
     renderListenChecks();
@@ -23988,13 +24064,14 @@ $("listenChecks").addEventListener("click", e => {
 });
 $("listenCheckCopy").addEventListener("click", async () => {
   const list = listenChecks();
-  const text = list.map(c => T("listen.checkLine", { title: SONGS[c.song] ? SONGS[c.song].title : T("listen.checkGone", { title: c.title }), place: c.place, when: listenWhen(c.at) })).join("\n") + "\n";
+  const text = list.map(c => T(c.note ? "listen.checkLineNote" : "listen.checkLine", { title: SONGS[c.song] ? SONGS[c.song].title : T("listen.checkGone", { title: c.title }), place: c.place, when: listenWhen(c.at), note: c.note })).join("\n") + "\n";
   $("listenCheckSay").textContent = await copyText(text) ? T("listen.checkCopied", { n: list.length }) : T("listen.checkCopyFailed");
 });
 $("listenCheckClear").addEventListener("click", () => {
   const n = listenChecks().length;
   if (!n || !confirm(T("listen.checkClearAsk", { n }))) return;
   storeRemove(LISTEN_CHECK_STORE);
+  listenNoteAt = -1; listenSayMarked("");
   $("listenCheckSay").textContent = "";
   renderListenChecks();
 });
@@ -24071,12 +24148,18 @@ function renderListen() {
   $("listenOpen").disabled = !n || !!(L && L.done);
   $("listenAgain").disabled = $("listenMark").disabled = !n || !!(L && L.done);
   $("listenStalled").hidden = !(L && L.stalled && !L.timer);     // v0.315
+  // v0.318 (Lynn, chat #58: after ⏮ or ⏭ while paused, the new title showed over the old song's words and
+  // solfège until ▶): paused on a song not loaded yet, load it now (▶ then uses it), so the line is its own
+  if (L && !L.done && !L.timer && n && !(L.song && L.song.sg.id === id && L.song.key === listenSongKey())) {
+    L.song = listenLoad(id);
+    if (L.song) L.song.key = listenSongKey();
+  }
   if (L) L.shown = null;
   renderListenLine(true);
 }
 // The line: where it is, its words and its solfège (the line heard now, or the line kept while paused)
 function renderListenLine(force) {
-  const L = listenRun, song = L && !L.done ? L.song : null;
+  const L = listenRun, song = L && !L.done && L.song && L.song.sg.id === L.ids[L.i] ? L.song : null;     // v0.318: never another song's line
   const k = !song ? -1 : L.timer ? listenLineNow() : song.lines[L.line] ? L.line : -1;
   if (!force && L && L.shown === k) return;
   if (L) L.shown = k;
@@ -27660,12 +27743,13 @@ fillCategoryMenu(undefined, $("listenCat"));     // v0.312: Listen's, with the r
 if (listenAvailable()) {      // v0.317: its saved menus are in; then its place, the card and the To check list
   ensureOption($("listenSpeed"), "100"); ensureOption($("listenOrder"), "inorder"); ensureOption($("listenTimes"), "1");
   listenRestorePlace();
-  renderListen();
-  renderListenChecks();
+  // v0.319: drawn once the whole script has run (a restored place loads its song, which reads the lyric
+  // sets' storage, set up further down)
+  queueMicrotask(() => { renderListen(); renderListenChecks(); });
 }
-ensureOption($("listenWhat"), "song"); ensureOption($("listenGap"), String(LISTEN_GAP_DEFAULT));
+ensureOption($("listenWhat"), "tune");     // v0.319: the default (v0.318) ensureOption($("listenGap"), String(LISTEN_GAP_DEFAULT));
 ensureOption($("listenEnd"), "stop"); ensureOption($("listenShow"), "both");
-renderListen();
+// (v0.320: the card is drawn by the microtask above, once the script has run)
 // a song just switched to (openSong saves WHOLE_SONG_SEQ), or a saved choice
 // this song doesn't have: the whole song
 if (!SEQ_CHOICES[$("seqSel").value]) $("seqSel").value = wholeSongSeq();
