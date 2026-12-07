@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.335</title>
+<title>Melodies by Ear v0.337</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1717,7 +1717,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.335</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.337</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -2095,6 +2095,8 @@
     <option value="position" data-s="ui.tabPrefPosition"></option>
     <option value="open" data-s="ui.tabPrefOpen" selected></option>
   </select></div>
+  <label class="switch follow" id="drillTabRhythmRow" hidden><input type="checkbox" id="drillTabRhythm" checked><span class="track"></span> <span data-s="ui.tabRhythm"></span></label>   <!-- v0.336 -->
+  <label class="switch follow" id="drillTabRhythmWithRow" hidden><input type="checkbox" id="drillTabRhythmWith"><span class="track"></span> <span data-s="ui.tabRhythm"></span></label>
   <p class="hint" id="drillStaffHint" hidden data-s="ui.drillStaffHint"></p>
   </div>
   </details>
@@ -2444,6 +2446,8 @@
         <option value="position" data-s="ui.tabPrefPosition"></option>
         <option value="open" data-s="ui.tabPrefOpen" selected></option>
       </select></div>
+      <label class="switch follow" id="tabRhythmRow" hidden><input type="checkbox" id="tabRhythm" checked><span class="track"></span> <span data-s="ui.tabRhythm"></span></label>   <!-- v0.336 -->
+      <label class="switch follow" id="tabRhythmWithRow" hidden><input type="checkbox" id="tabRhythmWith"><span class="track"></span> <span data-s="ui.tabRhythm"></span></label>
       <label class="switch follow"><input type="checkbox" id="beatCount"><span class="track"></span> <span data-s="ui.beatCount"></span></label>
       <label class="switch follow" id="beatEighthsRow" hidden><input type="checkbox" id="beatEighths"><span class="track"></span> <span id="beatEighthsText"></span></label>
       <label class="switch follow"><input type="checkbox" id="hideLyrics"><span class="track"></span> <span data-s="ui.hideLyrics"></span></label>
@@ -3068,6 +3072,7 @@ const STRINGS = {
     "tabPrefer": "Tab: where the hand goes",
     "tabPrefPosition": "Stay in one position (easier in other keys)",
     "tabPrefOpen": "Use the open strings",
+    "tabRhythm": "Rhythm under the tab",
     "tabUp": "An octave higher than written, to fit the instrument",
     "tabUp2": "{n} octaves higher than written, to fit the instrument",
     "tabDown": "An octave lower than written, to fit the instrument",
@@ -17915,6 +17920,16 @@ function minorChordsLine(line, toDo) {
 // minorDoName, minorFromDo) and the Chords lines' numbers change; words, comments, letter names
 // and spacing stay as typed. A major song, or a text whose key or Minor: line can't be read, is
 // returned as it is (the reader lists the mistake).
+// v0.336: a text the app writes (Copy into My songs, the MusicXML and ABC converters), the Settings way when that
+// loses nothing: the way back must give the same text. One name per pitch can't keep every raised note (Low Bridge's
+// ri would come back as me: to-do [P2] spelling-aware conversion), and such a text stays as written, la-based, saying so.
+function songTextSettingsWay(text) {
+  const t = songTextAs(text, MINOR_WAY);
+  if (t === text) return text;
+  const way = songTextHead(normalizeBreaks(String(text)).split("\n")).way;
+  if (!way) throw new Error("songTextSettingsWay: a minor text with no Minor: line was rewritten");
+  return songTextAs(t, way) === text ? t : text;
+}
 function songTextAs(text, way) {
   if (!MINOR_LINE_TEXT[way]) throw new Error("songTextAs: way must be do or la, not " + way);
   const lines = normalizeBreaks(String(text)).split("\n"), h = songTextHead(lines);
@@ -22035,9 +22050,15 @@ function hooksHTML() {
 // beat unless they start on one, and never the middle of a 4/4 bar unless they
 // start the bar. A rest filling its bar is a whole rest in any meter.
 // rhythmLayout is pure (the tests call it); rhythmDraw measures the chips and draws.
-function rhythmLayout(items, meter) {
+// v0.336: tab true: the rhythm under the tab (Lynn, chat #63: "a stem for every beat, or more, never fewer"):
+// no note piece longer than the tab's unit (tabUnit) and none across one; a longer note is tied pieces.
+// Rests and triplets keep the rules above.
+const tabUnit = m => m.beatLen === 3 || (m.beatLen === 1 && m.perBar % 3 === 0) ? 3 : 2;   // a dotted quarter in 6/8, 9/8, 12/8, 3/8; else a quarter
+function rhythmLayout(items, meter, tab = false) {
   const EPS = 1e-6, eq = (a, b) => Math.abs(a - b) < EPS, onGrid = (x, g) => Math.abs(x / g - Math.round(x / g)) < EPS;
   const perBar = meter.perBar, beat = meter.beatLen, compound = meterCompound(meter), half = perBar === 8 && beat === 2 ? 4 : null;
+  const unit = tab ? tabUnit(meter) : null, tripD = d => eq(d, 4 / 3) || eq(d, 2 / 3) || eq(d, 1 / 3);
+  if (unit && Math.abs(perBar / unit - Math.round(perBar / unit)) > EPS) throw new Error("rhythmLayout: a bar of " + perBar + " eighths isn't whole tab units of " + unit);
   // v0.269: eighths are beamed by the beat, but across the bar in 3/8 (beats of an eighth) and by the quarter in 6/4
   const beamLen = beat === 1 ? perBar : beat === 6 ? 2 : beat;
   if (!(perBar > 0 && beat > 0)) throw new Error("rhythmLayout: a meter is needed, not " + JSON.stringify(meter));
@@ -22046,6 +22067,11 @@ function rhythmLayout(items, meter) {
   const ok = (s, d, rest) => {
     if (!repr(d)) return false;
     const e = s + d, crosses = b => s < b - EPS && e > b + EPS;
+    if (unit && !rest && !tripD(d)) {          // v0.336: under the tab
+      if (d > unit + EPS) return false;
+      for (let b = unit; b < perBar - EPS; b += unit) if (crosses(b)) return false;
+      return true;
+    }
     if (half && crosses(half)) return eq(s, 0) || (!rest && eq(s, beat) && eq(d, 2 * beat));
     for (let b = beat; b < perBar - EPS; b += beat) if (crosses(b)) {
       if (onGrid(s, beat)) continue;
@@ -22060,6 +22086,7 @@ function rhythmLayout(items, meter) {
     const e = s + d, cuts = [];
     if (half && s < half - EPS && e > half + EPS) cuts.push(half);
     for (let b = beat; b < perBar - EPS; b += beat) if (s < b - EPS && e > b + EPS && !cuts.some(c => eq(c, b))) cuts.push(b);
+    if (unit && !rest) for (let b = unit; b < perBar - EPS; b += unit) if (s < b - EPS && e > b + EPS && !cuts.some(c => eq(c, b))) cuts.push(b);
     cuts.sort((a, b) => b - a);
     for (const c of cuts) if (ok(s, c - s, rest)) return [[s, c - s], ...split(c, e - c, rest, depth + 1)];
     const v = VALUES.filter(x => x <= d + EPS).sort((a, b) => b - a)[0];
@@ -22362,8 +22389,8 @@ function staffLastBarFull(items, meter) {
   if (sum > meter.perBar + 1e-6 && items.some(x => x.bar)) throw new Error(`staffLastBarFull: a last bar of ${sum} eighths in ${meter.label}`);
   return Math.abs(sum - meter.perBar) < 1e-6;
 }
-function staffLayout(items, meter, doMidi, clefId) {
-  const L = rhythmLayout(items, meter), key = staffKey(doMidi, clefId);
+function staffLayout(items, meter, doMidi, clefId, tab = false) {
+  const L = rhythmLayout(items, meter, tab), key = staffKey(doMidi, clefId);   // v0.336: tab: spaced by the tab's pieces
   const notes = items.filter(x => !x.bar);
   if (notes.length !== L.notes.length) throw new Error("staffLayout: the notes and the layout disagree");
   const places = notes.map(n => n.rest ? null : staffNote(n.syl, doMidi, clefId));
@@ -22571,8 +22598,8 @@ function pickViewHelp(host, e) {
 // and Phrase Parrot's #notes (hidden until Show the staff, as the solfège is). line: the element
 // that holds a staff's chips (and, for Staff + words, its _stfWords and _stfText).
 const STAFF_HOSTS = {
-  along: { clef: "staffClef", written: "staffWritten", clefRow: "staffClefRow", writtenRow: "staffWrittenRow", colors: "staffColors", colorsRow: "staffColorsRow", letters: "staffLetters", lettersRow: "staffLettersRow", tabInst: "tabInst", tabInstRow: "tabInstRow", tabPrefer: "tabPrefer", tabPreferRow: "tabPreferRow", line: ".all-line" },
-  drill: { clef: "drillStaffClef", written: "drillStaffWritten", clefRow: "drillStaffClefRow", writtenRow: "drillStaffWrittenRow", colors: "drillStaffColors", colorsRow: "drillStaffColorsRow", letters: "drillStaffLetters", lettersRow: "drillStaffLettersRow", tabInst: "drillTabInst", tabInstRow: "drillTabInstRow", tabPrefer: "drillTabPrefer", tabPreferRow: "drillTabPreferRow", line: "#notes" }
+  along: { clef: "staffClef", written: "staffWritten", clefRow: "staffClefRow", writtenRow: "staffWrittenRow", colors: "staffColors", colorsRow: "staffColorsRow", letters: "staffLetters", lettersRow: "staffLettersRow", tabInst: "tabInst", tabInstRow: "tabInstRow", tabPrefer: "tabPrefer", tabPreferRow: "tabPreferRow", tabRhythm: "tabRhythm", tabRhythmRow: "tabRhythmRow", tabRhythmWith: "tabRhythmWith", tabRhythmWithRow: "tabRhythmWithRow", line: ".all-line" },
+  drill: { clef: "drillStaffClef", written: "drillStaffWritten", clefRow: "drillStaffClefRow", writtenRow: "drillStaffWrittenRow", colors: "drillStaffColors", colorsRow: "drillStaffColorsRow", letters: "drillStaffLetters", lettersRow: "drillStaffLettersRow", tabInst: "drillTabInst", tabInstRow: "drillTabInstRow", tabPrefer: "drillTabPrefer", tabPreferRow: "drillTabPreferRow", tabRhythm: "drillTabRhythm", tabRhythmRow: "drillTabRhythmRow", tabRhythmWith: "drillTabRhythmWith", tabRhythmWithRow: "drillTabRhythmWithRow", line: "#notes" }
 };
 function staffHost(host) {
   const h = STAFF_HOSTS[host];
@@ -22583,6 +22610,13 @@ function staffHost(host) {
 const staffMode = host => { staffHost(host); return ({ staff: "chips", staffWords: "words", tab: "chips", staffTab: "chips" })[notesView(host)] || "off"; };
 // v0.326: the tab: "only" (Tab), "with" (Staff + tab, under the staff), or "off"
 const tabMode = host => { staffHost(host); return VIEW_TAB[notesView(host)] || "off"; };
+// v0.336: Rhythm under the tab, a switch for each way (on for Tab alone, off for Staff + tab, at first)
+function tabRhythmOn(host, way) {
+  const h = staffHost(host);
+  if (way === "off") return false;
+  if (way !== "only" && way !== "with") throw new Error("tab: unknown way " + way);
+  return $(way === "only" ? h.tabRhythm : h.tabRhythmWith).checked;
+}
 const staffDoMidi = host => SONG_DO_MIDI + ($(staffHost(host).written).checked ? 0 : +$("transpose").value);
 function staffBoxes() { return staffBoxes.map || (staffBoxes.map = new Map()); }
 // box: a .stf-box; first: its first staff shows the time signature (Play along: the song's first
@@ -22604,6 +22638,7 @@ function staffRedrawAll() {
     $(h.writtenRow).hidden = !on || !+$("transpose").value;
     $(h.colorsRow).hidden = !on; $(h.lettersRow).hidden = !on;     // v0.308
     $(h.tabInstRow).hidden = $(h.tabPreferRow).hidden = tw === "off";     // v0.326
+    $(h.tabRhythmRow).hidden = tw !== "only"; $(h.tabRhythmWithRow).hidden = tw !== "with";     // v0.336
     if (tw !== "off") $(h.tabInst).innerHTML = tabInstOptionsHTML(tabInstId());
   }
   for (const box of [...staffBoxes().keys()]) {
@@ -22669,13 +22704,13 @@ function staffDraw(box) {
   const W = box.clientWidth;
   if (!W) { box.dataset.drawDirty = "1"; return; }       // drawn when it shows
   const doMidi = staffDoMidi(data.host), clefId = $(staffHost(data.host).clef).value, clef = staffClef(clefId);
-  const { L, key, places, acc, up } = staffLayout(data.items, data.meter, doMidi, clefId);
+  // v0.326: tablature, alone (Tab) or under the staff (Staff + tab); v0.336: its rhythm under it (Tab alone is spaced by the tab's pieces)
+  const tabWay = data.tab || tabMode(data.host), tabOnly = tabWay === "only", tabRh = tabRhythmOn(data.host, tabWay);
+  const { L, key, places, acc, up } = staffLayout(data.items, data.meter, doMidi, clefId, tabOnly && tabRh);
   const hostIds = staffHost(data.host), colorsOn = $(hostIds.colors).checked, lettersOn = $(hostIds.letters).checked;   // v0.308
   if (L.notes.length !== chips.length) { reportError(T("err.staffChips", { notes: L.notes.length, chips: chips.length })); return; }
   if (mode === "words" && !line._stfWords && line._stfText) line.classList.add("stf-plain");   // whole words, under the staff
   const notes = data.items.filter(x => !x.bar);
-  // v0.326: tablature, alone (Tab) or under the staff (Staff + tab)
-  const tabWay = data.tab || tabMode(data.host), tabOnly = tabWay === "only";
   const tab = tabWay === "off" ? null : tabForLine(data.items, L, data.host), TG = TAB_GAP, tabH = tab ? (tab.opens.length - 1) * TG : 0;
   // v0.328: the notes over the tab's first staff, each a line: the line moved an octave; and, for a song with written
   // places that don't fit this instrument or key, that the app chose these (once: Play along's first line)
@@ -22721,7 +22756,7 @@ function staffDraw(box) {
   const holdOf = labels.holdOf || notes.map(() => null), holdsOn = document.documentElement.dataset.holds !== "off";
   const newState = s => ({ sys: s, x: headerW(s), lab: -1e9, ch: -1e9, lt: -1e9, used: false });
   const place = (st, c, rec) => {
-    if (c.bar) { rec.push(["bar", st.sys, st.x + 0.2 * S]); st.x += 1.5 * S; return; }
+    if (c.bar) { rec.push(["bar", st.sys, st.x + 0.2 * S, c]); st.x += 1.5 * S; return; }
     const pc = L.pieces[c.k], ni = pc.note, firstPiece = L.notes[ni].pieces[0] === c.k;
     const hw = pieceW(pc), accW = acc[c.k] != null ? gw(STAFF_ACC_GLYPH[acc[c.k]]) + 2.5 : 0;
     let hx = st.x + accW;
@@ -22764,7 +22799,7 @@ function staffDraw(box) {
   }
   const nSys = st.sys + 1, sysEnd = Array(nSys).fill(0);
   for (const r of rec) {
-    if (r[0] === "bar") { bars.push({ sys: r[1], x: r[2] }); sysEnd[r[1]] = Math.max(sysEnd[r[1]], r[2] + 1); }
+    if (r[0] === "bar") { bars.push({ sys: r[1], x: r[2] }); r[3].at = { sys: r[1], x: r[2] }; sysEnd[r[1]] = Math.max(sysEnd[r[1]], r[2] + 1); }
     if (r[0] === "piece") { pos[r[2]] = { sys: r[1], hx: r[3] }; const pc = L.pieces[r[2]]; sysEnd[r[1]] = Math.max(sysEnd[r[1]], r[3] + pieceW(pc) + (pc.dot ? 1.2 * S : 0) + 0.8 * S); }
     if (r[0] === "lab") labAt[r[2]] = { sys: r[1], x: r[3] };
     if (r[0] === "ch") chordAt.push({ sys: r[1], el: chordEls[r[2]][r[3]], x: r[4] });
@@ -22778,15 +22813,71 @@ function staffDraw(box) {
   const r1 = v => Math.round(v * 10) / 10;
   const add = (parent, name, attrs) => { const e = document.createElementNS(NS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.appendChild(e); return e; };
   const ext = (s, a, b) => { sys[s].min = Math.min(sys[s].min, a, b); sys[s].max = Math.max(sys[s].max, a, b); };
-  const glyph = (s, parent, name, x, y) => {
+  // v0.336: a glyph or a rect at any size (sp: px a staff space), keeping an extent (ex: the staff's, or the rhythm under the tab's)
+  const glyphX = (ex, sp, s, parent, name, x, y) => {
     const g = glyphOf(name);
-    ext(s, y + g.y0 * S / STAFF_UNIT, y + g.y1 * S / STAFF_UNIT);
-    return glyphPath(parent, name, x, y, S);
+    ex(s, y + g.y0 * sp / STAFF_UNIT, y + g.y1 * sp / STAFF_UNIT);
+    return glyphPath(parent, name, x, y, sp);
   };
+  const glyph = (s, parent, name, x, y) => glyphX(ext, S, s, parent, name, x, y);
   const yOf = p => (8 - p) * S / 2;
-  const rect = (s, parent, x, y, w, h) => { ext(s, y, y + h); return add(parent, "rect", { x: r1(x), y: r1(y), width: r1(w), height: r1(h) }); };
+  const rectX = (ex, s, parent, x, y, w, h) => { ex(s, y, y + h); return add(parent, "rect", { x: r1(x), y: r1(y), width: r1(w), height: r1(h) }); };
+  const rect = (s, parent, x, y, w, h) => rectX(ext, s, parent, x, y, w, h);
   const lit = notes.map(() => []);
   const lineEnd = s => Math.min(W, Math.max(sysEnd[s], headerW(s) + S));
+  // v0.336: one drawer for stems, beams, flags, triplets' "3" and tie arcs: the staff's, and the rhythm under the tab.
+  // A stem t: { s (its staff), g (its group), x, y (where it starts), end, up }; sp: px a staff space; ex: the extent it keeps.
+  const drawStemX = (t, ex) => rectX(ex, t.s, t.g, t.x, Math.min(t.y, t.end), 1.1, Math.abs(t.end - t.y));
+  const flagX = (t, beams, sp, ex) => glyphX(ex, sp, t.s, t.g, ["flag8th", "flag16th", "flag32nd"][Math.min(3, beams) - 1] + (t.up ? "Up" : "Down"), t.x, t.end);
+  // a layout's beamed groups, each staff's part on its own (a beam never runs from one staff to the next; a part of one note gets a flag)
+  const beamRuns = (runs, sysOf) => {
+    const out = [];
+    for (const run of runs) {
+      const parts = [];
+      for (const k of run) { const last = parts[parts.length - 1]; if (last && sysOf(last[0]) === sysOf(k)) last.push(k); else parts.push([k]); }
+      out.push(...parts.filter(r => r.length > 1));
+    }
+    return out;
+  };
+  // a beamed group r (indices into PS, the layout's pieces, and st, their stems): each stem to the main beam's line at(x), the beams in bp
+  const beamGroup = (r, st, PS, sp, at, ex, bp) => {
+    const t0 = st[r[0]], s = t0.s, dir = t0.up ? -1 : 1, x0 = t0.x, xL = st[r[r.length - 1]].x, T = 0.5 * sp;
+    for (const k of r) { st[k].end = at(st[k].x); drawStemX(st[k], ex); }
+    const beam = (xa, xb, lvl) => {
+      const off = -dir * (lvl - 1) * 0.75 * sp, ya = at(xa) + off, yb = at(xb) + off;
+      ex(s, Math.min(ya, yb) - T, Math.max(ya, yb) + T);
+      add(bp, "path", { d: `M${r1(xa)} ${r1(ya)} L${r1(xb)} ${r1(yb)} L${r1(xb)} ${r1(yb - dir * T)} L${r1(xa)} ${r1(ya - dir * T)} Z` });
+    };
+    beam(x0, xL + 1.1, 1);
+    for (let lvl = 2; lvl <= 3; lvl++) {
+      const b = i => r[i] !== undefined && PS[r[i]].beams >= lvl;
+      for (let i = 0; i < r.length; i++) {
+        if (!b(i)) continue;
+        if (b(i + 1)) beam(st[r[i]].x, st[r[i + 1]].x + 1.1, lvl);
+        else if (!b(i - 1)) {   // a partial beam, toward the note it goes with
+          const left = i === r.length - 1 || (i > 0 && PS[r[i - 1]].dot), x = st[r[i]].x;
+          if (left) beam(x - 1.1 * sp, x + 1.1, lvl); else beam(x, x + 1.1 * sp, lvl);
+        }
+      }
+    }
+  };
+  // a triplet's 3 (and a bracket when not beamed) on the stems' side; bpOf(s): the group for staff s
+  const tripletX = (t, st, sp, ex, bpOf) => {
+    const a = st[t.from], b = st[t.to];
+    if (!a || !b || a.s !== b.s) return;
+    const u = a.up, ends = [t.from, t.from + 1, t.to].map(k => st[k] ? st[k].end : a.end);
+    const y = u ? Math.min(...ends) - 0.7 * sp : Math.max(...ends) + 1.5 * sp, g = bpOf(a.s);
+    if (t.bracket) { const by = u ? y + 0.1 * sp : y - 1.1 * sp; add(g, "path", { d: `M${r1(a.x - 3)} ${r1(by + (u ? 4 : -4))} V${r1(by)} H${r1(b.x + 4)} V${r1(by + (u ? 4 : -4))}`, fill: "none", stroke: "currentColor", "stroke-width": 1 }); }
+    const tx = add(g, "text", { x: r1((a.x + b.x) / 2), y: r1(y), "text-anchor": "middle", "font-size": 11, "font-weight": 700, "font-style": "italic", "font-family": "Georgia, serif" });
+    tx.textContent = "3";
+    ex(a.s, y - 10, y + 2);
+  };
+  // a tie's arc from x1 to x2 at y, bowing toward dir (1 down, -1 up); → how far it bows
+  const tieArc = (parent, x1, x2, y, dir, sp) => {
+    const mid = (x1 + x2) / 2, h = Math.min(1.1 * sp, 0.25 * sp + (x2 - x1) * 0.08);
+    add(parent, "path", { d: `M${r1(x1)} ${r1(y)} Q${r1(mid)} ${r1(y + dir * h)} ${r1(x2)} ${r1(y)} Q${r1(mid)} ${r1(y + dir * (h - 1.6))} ${r1(x1)} ${r1(y)} Z` });
+    return h;
+  };
   if (!tabOnly) {     // v0.326: the staff itself (none with Tab alone), to the end of the letter names
   for (let s = 0; s < nSys; s++) {
     const g = sys[s].g, end = lineEnd(s);
@@ -22835,61 +22926,22 @@ function staffDraw(box) {
     if (!up[k] && e < yOf(4)) e = yOf(4);
     stem[k] = { s, g, x: sx, y, end: e, up: up[k] };
   });
-  const drawStem = k => { const t = stem[k]; rect(t.s, t.g, t.x, Math.min(t.y, t.end), 1.1, Math.abs(t.end - t.y)); };
-  const flag = k => {
-    const t = stem[k], n = ["flag8th", "flag16th", "flag32nd"][Math.min(3, L.pieces[k].beams) - 1] + (t.up ? "Up" : "Down");
-    glyph(t.s, t.g, n, t.x, t.end);
-  };
   const beamed = new Set();
-  for (const run of L.beams) {
-    // a beam never runs from one staff to the next: each staff's part on its own
-    const parts = [];
-    for (const k of run) { const last = parts[parts.length - 1]; if (last && pos[last[0]].sys === pos[k].sys) last.push(k); else parts.push([k]); }
-    for (const r of parts) {
-      if (r.length === 1) continue;            // drawn with a flag, below
-      r.forEach(k => beamed.add(k));
-      const u = stem[r[0]].up, dir = u ? -1 : 1, x0 = stem[r[0]].x, xL = stem[r[r.length - 1]].x, span = Math.max(1, xL - x0);
-      const rise = Math.max(-S, Math.min(S, (stem[r[r.length - 1]].y - stem[r[0]].y) / 2));
-      const f = k => (stem[k].x - x0) / span;
-      // the beam's line: as near the notes as the shortest stem allows, then out to the middle line
-      const need = k => stem[k].y + dir * (3.25 * S + Math.max(0, L.pieces[k].beams - 1) * 0.75 * S) - rise * f(k);
-      let b0 = u ? Math.min(...r.map(need)) : Math.max(...r.map(need));
-      const far = u ? Math.max(...r.map(k => b0 + rise * f(k))) : Math.min(...r.map(k => b0 + rise * f(k)));
-      if (u && far > yOf(4)) b0 -= far - yOf(4);
-      if (!u && far < yOf(4)) b0 += yOf(4) - far;
-      const at = x => b0 + rise * (x - x0) / span, T = 0.5 * S, s = stem[r[0]].s, g = sys[s].g;
-      for (const k of r) { stem[k].end = at(stem[k].x); drawStem(k); }
-      const beam = (xa, xb, lvl) => {
-        const off = -dir * (lvl - 1) * 0.75 * S, ya = at(xa) + off, yb = at(xb) + off;
-        ext(s, Math.min(ya, yb) - T, Math.max(ya, yb) + T);
-        add(g, "path", { d: `M${r1(xa)} ${r1(ya)} L${r1(xb)} ${r1(yb)} L${r1(xb)} ${r1(yb - dir * T)} L${r1(xa)} ${r1(ya - dir * T)} Z` });
-      };
-      beam(x0, xL + 1.1, 1);
-      for (let lvl = 2; lvl <= 3; lvl++) {
-        const b = i => r[i] !== undefined && L.pieces[r[i]].beams >= lvl;
-        for (let i = 0; i < r.length; i++) {
-          if (!b(i)) continue;
-          if (b(i + 1)) beam(stem[r[i]].x, stem[r[i + 1]].x + 1.1, lvl);
-          else if (!b(i - 1)) {   // a partial beam, toward the note it goes with
-            const left = i === r.length - 1 || (i > 0 && L.pieces[r[i - 1]].dot), x = stem[r[i]].x;
-            if (left) beam(x - 1.1 * S, x + 1.1, lvl); else beam(x, x + 1.1 * S, lvl);
-          }
-        }
-      }
-    }
+  for (const r of beamRuns(L.beams, k => pos[k].sys)) {
+    r.forEach(k => beamed.add(k));
+    const u = stem[r[0]].up, dir = u ? -1 : 1, x0 = stem[r[0]].x, xL = stem[r[r.length - 1]].x, span = Math.max(1, xL - x0);
+    const rise = Math.max(-S, Math.min(S, (stem[r[r.length - 1]].y - stem[r[0]].y) / 2));
+    const f = k => (stem[k].x - x0) / span;
+    // the beam's line: as near the notes as the shortest stem allows, then out to the middle line
+    const need = k => stem[k].y + dir * (3.25 * S + Math.max(0, L.pieces[k].beams - 1) * 0.75 * S) - rise * f(k);
+    let b0 = u ? Math.min(...r.map(need)) : Math.max(...r.map(need));
+    const far = u ? Math.max(...r.map(k => b0 + rise * f(k))) : Math.min(...r.map(k => b0 + rise * f(k)));
+    if (u && far > yOf(4)) b0 -= far - yOf(4);
+    if (!u && far < yOf(4)) b0 += yOf(4) - far;
+    beamGroup(r, stem, L.pieces, S, x => b0 + rise * (x - x0) / span, ext, sys[stem[r[0]].s].g);
   }
-  stem.forEach((t, k) => { if (!t || beamed.has(k)) return; drawStem(k); if (L.pieces[k].beams > 0) flag(k); });
-  // triplets: a 3 (and a bracket when not beamed) on the stems' side
-  for (const t of L.triplets) {
-    const a = stem[t.from], b = stem[t.to];
-    if (!a || !b || a.s !== b.s) continue;
-    const u = a.up, ends = [t.from, t.from + 1, t.to].map(k => stem[k] ? stem[k].end : a.end);
-    const y = u ? Math.min(...ends) - 0.7 * S : Math.max(...ends) + 1.5 * S, g = sys[a.s].g;
-    if (t.bracket) { const by = u ? y + 0.1 * S : y - 1.1 * S; add(g, "path", { d: `M${r1(a.x - 3)} ${r1(by + (u ? 4 : -4))} V${r1(by)} H${r1(b.x + 4)} V${r1(by + (u ? 4 : -4))}`, fill: "none", stroke: "currentColor", "stroke-width": 1 }); }
-    const tx = add(g, "text", { x: r1((a.x + b.x) / 2), y: r1(y), "text-anchor": "middle", "font-size": 11, "font-weight": 700, "font-style": "italic", "font-family": "Georgia, serif" });
-    tx.textContent = "3";
-    ext(a.s, y - 10, y + 2);
-  }
+  stem.forEach((t, k) => { if (!t || beamed.has(k)) return; drawStemX(t, ext); if (L.pieces[k].beams > 0) flagX(t, L.pieces[k].beams, S, ext); });
+  for (const t of L.triplets) tripletX(t, stem, S, ext, s => sys[s].g);
   // ties: on the side away from the stems; to the end of the staff when the next note is on the next one
   for (const [a, b] of L.ties) {
     const A = pos[a], pa = places[L.pieces[a].note];
@@ -22897,8 +22949,7 @@ function staffDraw(box) {
     const s = A.sys, hw = pieceW(L.pieces[a]), dir = up[a] === false ? -1 : 1, y = yOf(pa.p) + dir * 0.7 * S;
     const B = b === null ? null : pos[b], x1 = A.hx + hw * 0.7;
     const x2 = B && B.sys === s ? B.hx + pieceW(L.pieces[b]) * 0.3 : Math.min(W - 2, A.hx + hw + 2 * S);
-    const mid = (x1 + x2) / 2, h = Math.min(1.1 * S, 0.25 * S + (x2 - x1) * 0.08);
-    add(sys[s].g, "path", { d: `M${r1(x1)} ${r1(y)} Q${r1(mid)} ${r1(y + dir * h)} ${r1(x2)} ${r1(y)} Q${r1(mid)} ${r1(y + dir * (h - 1.6))} ${r1(x1)} ${r1(y)} Z` });
+    const h = tieArc(sys[s].g, x1, x2, y, dir, S);
     ext(s, y, y + dir * h);
   }
   // v0.308: letter names in a row under each staff (with Color the notes, on a tag in the note's color); in the note's group, so they light with it
@@ -22917,18 +22968,61 @@ function staffDraw(box) {
   // v0.326: the tab: a line for each string (the highest on top, its name at the start), each note's fret
   // on its string, in a group of its own that lights with the chip; a tied-on note shows none
   const tabG = !tab ? null : sys.map(t => tabOnly ? t.g : add(svg, "g", { class: "tab-sys" }));
+  const tabLow = Array(nSys).fill(0);       // v0.336: how far the rhythm under the tab reaches (Staff + tab; Tab alone keeps the staff's extent)
   if (tab) {
     const n = tab.opens.length, yStr = j => (n - 1 - j) * TG;
+    // v0.336: with the rhythm under the tab, a note tied over a bar line shows its fret again
     const nums = notes.map((x, i) => {
       const pl = tab.places[i];
-      if (!pl || pl.tied) return null;
+      if (!pl || (pl.tied && !(tabRh && Math.abs(L.pieces[L.notes[i].pieces[0]].s) < 1e-6))) return null;
       const k = L.notes[i].pieces[0], P = pos[k], t = pl.moved ? "(" + pl.f + ")" : String(pl.f);
       return { i, s: P.sys, j: pl.j, t, cx: P.hx + pieceW(L.pieces[k]) / 2, w: t.length * 6.6 + 4 };
     });
+    // v0.336: the rhythm under the tab. Its pieces (rhythmLayout's tab rule) where the spacing puts them: at their note's
+    // column, or partway to the next column (Staff + tab is spaced by the staff's pieces, Tab alone by the tab's own)
+    const rh = !tabRh ? null : (() => {
+      const TL = tabOnly ? L : rhythmLayout(data.items, data.meter, true);
+      if (TL.notes.length !== L.notes.length) throw new Error("tab: the rhythm and the layout disagree");
+      const offs = LL => { const o = LL.pieces.map(() => 0); for (const nt of LL.notes) { let a = 0; for (const k of nt.pieces) { o[k] = a; a += LL.pieces[k].d; } } return o; };
+      const sOff = offs(L), tOff = offs(TL), ordOf = L.pieces.map(() => -1), cxOf = k => pos[k].hx + pieceW(L.pieces[k]) / 2;
+      order.forEach((c, o) => { if (!c.bar) ordOf[c.k] = o; });
+      const at = TL.pieces.map((pc, q) => {
+        const ks = L.notes[pc.note].pieces;
+        let k = ks[0];
+        for (const kk of ks) if (sOff[kk] <= tOff[q] + 1e-6) k = kk;
+        const P = pos[k], x = cxOf(k), fr = (tOff[q] - sOff[k]) / L.pieces[k].d;
+        if (fr < 1e-6) return { s: P.sys, x };
+        const c = order[ordOf[k] + 1];
+        let nx = c && c.bar && c.at && c.at.sys === P.sys ? c.at.x : c && !c.bar && pos[c.k].sys === P.sys ? cxOf(c.k) : null;
+        if (nx === null) nx = x + S * (1.1 + 1.1 * Math.sqrt(L.pieces[k].d));
+        return { s: P.sys, x: x + fr * (nx - x) };
+      });
+      const sp = TAB_RH_SPACE, yMid = tabH / 2;
+      // rests in the middle of the tab (the lines broken around them)
+      const rests = TL.pieces.map((pc, q) => {
+        if (!pc.rest) return null;
+        const nm = restGlyph(pc), gl = glyphOf(nm), w = glyphWidth(nm, sp), y = nm === "restWhole" ? yMid - sp : yMid;
+        return { q, nm, s: at[q].s, x: at[q].x - w / 2, y, w, top: y + gl.y0 * sp / STAFF_UNIT, bot: y + gl.y1 * sp / STAFF_UNIT };
+      });
+      // the time signature on the song's first tab line
+      const tsp = Math.min(1.2 * S, tabH / 4), tsWOf = t => [...t].reduce((a, d) => a + glyphWidth("timeSig" + d, tsp), 0);
+      const ts = data.first && tsTop ? { x: tabOnly ? TAB_NAME_W + 3 : 0.3 * S + gw(clef.glyph) + 0.5 * S + sigW + (sigW ? 0.4 * S : 0), w: Math.max(tsWOf(tsTop), tsWOf(tsBottom)), sp: tsp } : null;
+      // a held or tied note carried onto the next staff shows its fret again there (as after a bar line)
+      const more = TL.pieces.map((pc, q) => {
+        const i = pc.note, pl = tab.places[i];
+        if (pc.rest || !pl || (nums[i] && TL.notes[i].pieces[0] === q) || q === 0 || at[q - 1].s === at[q].s) return null;
+        const t = pl.moved ? "(" + pl.f + ")" : String(pl.f);
+        return { i, s: at[q].s, j: pl.j, t, cx: at[q].x, w: t.length * 6.6 + 4 };
+      });
+      return { TL, at, rests, ts, more };
+    })();
+    const numsAll = rh ? nums.concat(rh.more) : nums;
     for (let s = 0; s < nSys; s++) {
       const g = tabG[s], end = lineEnd(s), d = [];
       for (let j = n - 1; j >= 0; j--) {     // v0.327: string 1 first (top), so the names read top to bottom
-        const gaps = [[0, TAB_NAME_W]].concat(nums.filter(u => u && u.s === s && u.j === j).map(u => [u.cx - u.w / 2, u.cx + u.w / 2])).sort((a, b) => a[0] - b[0]);
+        const gaps = [[0, TAB_NAME_W]].concat(numsAll.filter(u => u && u.s === s && u.j === j).map(u => [u.cx - u.w / 2, u.cx + u.w / 2]))
+          .concat(!rh ? [] : rh.rests.filter(u => u && u.s === s && u.top < yStr(j) + 1 && u.bot > yStr(j) - 1).map(u => [u.x - 2, u.x + u.w + 2]))     // v0.336
+          .concat(rh && rh.ts && s === 0 ? [[rh.ts.x - 2, rh.ts.x + rh.ts.w + 2]] : []).sort((a, b) => a[0] - b[0]);
         let x = 0;
         for (const [a, b] of gaps) { if (a > x) d.push(`M${r1(x)} ${r1(yStr(j))} H${r1(a)}`); x = Math.max(x, b); }
         if (end > x) d.push(`M${r1(x)} ${r1(yStr(j))} H${r1(end)}`);
@@ -22939,12 +23033,56 @@ function staffDraw(box) {
       if (tabOnly) ext(s, s === 0 && tabNotes.length ? -4 - 12 * tabNotes.length : -7, tabH + 7);
     }
     for (const b of bars) add(tabG[b.sys], "rect", { x: r1(b.x), y: 0, width: 1.1, height: r1(tabH) });
-    nums.forEach(u => {
+    numsAll.forEach(u => {
       if (!u) return;
       const g = add(tabG[u.s], "g", {});
       g._litCls = "stf-on"; lit[u.i].push(g);
       add(g, "text", { x: r1(u.cx), y: r1(yStr(u.j) + 4), "text-anchor": "middle", class: "tab-num" }).textContent = u.t;
     });
+    if (rh) {      // v0.336: stems down from each number (from under the tab for a piece without one), beams, flags, the 3s, rests, ties
+      const { TL, at, rests, ts } = rh, sp = TAB_RH_SPACE, yBot = tabH + TAB_STEM_BELOW;
+      const ex = tabOnly ? ext : (s, a, b) => { tabLow[s] = Math.max(tabLow[s], a, b); };
+      if (ts) [[tsTop, 0.25], [tsBottom, 0.75]].forEach(([t, f]) => {
+        const w = [...t].reduce((a, dg) => a + glyphWidth("timeSig" + dg, ts.sp), 0);
+        let tx = ts.x + (ts.w - w) / 2;
+        for (const dg of t) { glyphX(ex, ts.sp, 0, tabG[0], "timeSig" + dg, tx, tabH * f).setAttribute("class", "tab-ts"); tx += glyphWidth("timeSig" + dg, ts.sp); }
+      });
+      const numOf = q => { const pc = TL.pieces[q], u = nums[pc.note]; return u && TL.notes[pc.note].pieces[0] === q ? u : rh.more[q]; };
+      const pieceG = (q, s) => { const g = add(tabG[s], "g", { class: "tab-rh" }); g._litCls = "stf-on"; lit[TL.pieces[q].note].push(g); return g; };
+      const st = TL.pieces.map((pc, q) => {
+        if (pc.rest) return null;
+        const A = at[q], u = numOf(q);
+        return { s: A.s, g: pieceG(q, A.s), x: A.x - 0.55, y: u ? yStr(u.j) + 6 : tabH + 3, end: yBot, up: false };
+      });
+      const beamedT = new Set();
+      for (const r of beamRuns(TL.beams, q => at[q].s)) { r.forEach(q => beamedT.add(q)); beamGroup(r, st, TL.pieces, sp, () => yBot, ex, tabG[st[r[0]].s]); }
+      st.forEach((t, q) => {
+        if (!t) return;
+        const pc = TL.pieces[q];
+        if (!beamedT.has(q)) { drawStemX(t, ex); if (pc.beams > 0) flagX(t, pc.beams, sp, ex); }
+        // Lynn: the dotted quarter ("|.", the beat in 6/8, 9/8, 12/8) has its dot at the stem's foot; a shorter dotted
+        // note (a dotted eighth before a sixteenth) has it just above the beam, at its end of the beam, away from the
+        // short beam (chat #65, of three mock-ups); a flagged one, beside its stem on the side away from the flag
+        if (pc.dot && Math.abs(pc.d - 3) < 1e-6) add(t.g, "circle", { cx: r1(t.x + 4.2), cy: r1(yBot - 2.5), r: 1.4, class: "tab-dotq" });
+        else if (pc.dot) add(t.g, "circle", { cx: r1(beamedT.has(q) ? t.x + 4 : t.x - 3.5), cy: r1(yBot - 6.5), r: 1.4, class: "tab-dot" });
+      });
+      for (const t of TL.triplets) tripletX(t, st, sp, ex, s => tabG[s]);
+      rests.forEach(u => {
+        if (!u) return;
+        const g = pieceG(u.q, u.s), pc = TL.pieces[u.q];
+        glyphX(ex, sp, u.s, g, u.nm, u.x, u.y);
+        if (pc.dot) add(g, "circle", { cx: r1(u.x + u.w + 0.5 * sp), cy: r1(u.top + (u.bot - u.top) * 0.35), r: r1(0.2 * sp) });
+      });
+      // a tie: an arc from the fret (or the stem) to the next piece, under its string; to the end of the line when that piece is on the next one
+      for (const [a, b] of TL.ties) {
+        const pa = tab.places[TL.pieces[a].note];
+        if (!pa) continue;
+        const A = at[a], ua = numOf(a), x1 = A.x + (ua ? ua.w / 2 - 1 : 2);
+        const B = b === null ? null : at[b], ub = b === null ? null : numOf(b);
+        const x2 = B && B.s === A.s ? B.x - (ub ? ub.w / 2 - 1 : 2) : Math.min(W - 2, A.x + 2 * S);
+        if (x2 > x1 + 2) tieArc(tabG[A.s], x1, x2, yStr(pa.j) + 4, 1, TAB_TIE_SPACE);
+      }
+    }
   }
   // the staffs one under another: chord names, the staff, the labels
   let top = 0;
@@ -22953,7 +23091,7 @@ function staffDraw(box) {
     const hasCh = chordAt.some(c => c.sys === s), hasLab = labAt.some(l => l && l.sys === s);
     const staffTop = top + (hasCh ? chH + 3 : 0) - sys[s].min + 2;
     const tabTop = tab && !tabOnly ? staffTop + sys[s].max + (s === 0 && tabNotes.length ? 6 + 12 * tabNotes.length : 10) : null;     // v0.326: the tab under the staff
-    const labTop = tabTop !== null ? tabTop + tabH + 9 : staffTop + sys[s].max + 4;
+    const labTop = tabTop !== null ? tabTop + Math.max(tabH, tabLow[s]) + 9 : staffTop + sys[s].max + 4;   // v0.336: under the rhythm
     sysTop.push({ staffTop, chTop: staffTop + sys[s].min - chH - 3, labTop });
     sys[s].g.setAttribute("transform", `translate(0 ${r1(staffTop)})`);
     if (tabTop !== null) tabG[s].setAttribute("transform", `translate(0 ${r1(tabTop)})`);
@@ -23005,6 +23143,9 @@ function staffDraw(box) {
 // (v0.328, for Teaching songs: tabWritten). tabPlace is pure: the tests call it.
 const TAB_PREFS = ["position", "open"];   // Stay in one position (the default, Lynn) / Use the open strings
 const TAB_GAP = 12;       // px between two tab lines
+const TAB_RH_SPACE = 7;   // v0.336: px a staff space for the rhythm under the tab (its flags, beams, rests)
+const TAB_STEM_BELOW = 16;   // v0.336: px from the tab's bottom line to the beams
+const TAB_TIE_SPACE = 5.5;   // v0.336: the size of a tie's arc in the tab
 const TAB_NAME_W = 11;    // px at a line's start for its string's name
 // The tab's instrument: the shared one when it has frets, else the ukulele
 function tabInstId() {
@@ -28029,7 +28170,7 @@ $("barLines").addEventListener("change", () => { applyBars(); savePrefs(); });
 for (const id of ["staffClef", "staffWritten", "staffColors", "staffLetters"]) $(id).addEventListener("change", () => { applyStaff("along"); savePrefs(); });   // v0.287
 for (const id of ["drillStaffClef", "drillStaffWritten", "drillStaffColors", "drillStaffLetters"]) $(id).addEventListener("change", () => { applyStaff("drill"); savePrefs(); });   // v0.294
 // v0.326: the tab's choices; its instrument is the Fretboard's and the strips' (shared)
-for (const id of ["tabPrefer", "drillTabPrefer"]) $(id).addEventListener("change", () => { staffRedrawAll(); savePrefs(); });
+for (const id of ["tabPrefer", "drillTabPrefer", "tabRhythm", "tabRhythmWith", "drillTabRhythm", "drillTabRhythmWith"]) $(id).addEventListener("change", () => { staffRedrawAll(); savePrefs(); });   // v0.336: Rhythm under the tab
 for (const id of ["tabInst", "drillTabInst"]) $(id).addEventListener("change", () => {
   fsState().inst = $(id).value; fsWrite(); staffRedrawAll();
   if (!$("fretPanel").hidden) { clearFretHints(); renderFret(); }
@@ -28305,7 +28446,7 @@ for (const [name, [main, copy]] of Object.entries(LEVEL_IDS)) {
   $(copy).addEventListener("change", () => { $(main).value = $(copy).value; renderLevel(name); savePrefs(); });
 }
 
-const prefIds = ["speakersAwake", "drillOrder", "layout", "screenView", "alongMoreOpen", "alongShowOpen", "drillMoreOpen", "drillOpen", "metroOpen", "alongOpen", "notesOpen", "alongChords", "alongBubbles", "alongView", "staffClef", "staffWritten", "staffColors", "staffLetters", "drillShowOpen", "drillView", "drillStaffClef", "drillStaffWritten", "drillStaffColors", "drillStaffLetters", "tabPrefer", "drillTabPrefer", "beatCount", "beatEighths", "drillBeat", "drillBeatEighths", "drillMode", "cueType", "hideLyrics", "autoPhraseName", "followLine", "visDelay", "countIn", "clickAll", "loop", "autoReveal", "doFirst", "melodyLevel", "clickLevel", "partsLevel", "partsSound", "partsFade", "drillWith", "drillNoteFirst", "drillNoteMelody", "timbre", "fineTune", "lyricSet", "showMeaning", "autoLyrics", "drillVerse", "seqSel", "tuneInst", "tuneSound", "chorusMode", "songSel", "tuneVol", "legato", "talkOn", "talkSay", "talkSwing", "talkSpeed", "talkVol", "talkNudge", "talkAccent", "talkSqueeze", "talkClick", "alongMelody", "metroMeter", "wakeOn", "theme", "minorWay", "noteShapes", "barLines", "warmShow", "warmSet", "warmMode", "warmDoFirst", "chordStyle", "chordSimple", "chordKey", "showHolds", "catSel", "mapOpen", "filterDiatonic", "instNotes", "ownLow", "ownHigh", "ownNotes", "pianoOpen", "fretOpen", "fbLight", "vpSyl", "vpLayoutC", "vpSound", "vpLight", "vpLitLook", "vpColors", "vpColorSet", "vpColorBy", "vpColorLook", "madeLength", "madeSixteenths", "madeBigLeaps", "madeWarm", "madeScale", "madeMeter", "madeBlue", "madeTopOn", "madeTop", "madeSwing", "findOpen", "findKind", "findIv", "findEnd", "findWhere", "findUneven", "findRepeats", "findIvMin", "findEndMin", "roundVoices", "roundMe", "roundTimes", "roundVoiceSound", "roundLevel", "listenCat", "listenWhat", "listenGap", "listenEnd", "listenShow", "listenOrder", "listenTimes", "listenSpeed", "listenDoFirst"];
+const prefIds = ["speakersAwake", "drillOrder", "layout", "screenView", "alongMoreOpen", "alongShowOpen", "drillMoreOpen", "drillOpen", "metroOpen", "alongOpen", "notesOpen", "alongChords", "alongBubbles", "alongView", "staffClef", "staffWritten", "staffColors", "staffLetters", "drillShowOpen", "drillView", "drillStaffClef", "drillStaffWritten", "drillStaffColors", "drillStaffLetters", "tabPrefer", "drillTabPrefer", "tabRhythm", "tabRhythmWith", "drillTabRhythm", "drillTabRhythmWith", "beatCount", "beatEighths", "drillBeat", "drillBeatEighths", "drillMode", "cueType", "hideLyrics", "autoPhraseName", "followLine", "visDelay", "countIn", "clickAll", "loop", "autoReveal", "doFirst", "melodyLevel", "clickLevel", "partsLevel", "partsSound", "partsFade", "drillWith", "drillNoteFirst", "drillNoteMelody", "timbre", "fineTune", "lyricSet", "showMeaning", "autoLyrics", "drillVerse", "seqSel", "tuneInst", "tuneSound", "chorusMode", "songSel", "tuneVol", "legato", "talkOn", "talkSay", "talkSwing", "talkSpeed", "talkVol", "talkNudge", "talkAccent", "talkSqueeze", "talkClick", "alongMelody", "metroMeter", "wakeOn", "theme", "minorWay", "noteShapes", "barLines", "warmShow", "warmSet", "warmMode", "warmDoFirst", "chordStyle", "chordSimple", "chordKey", "showHolds", "catSel", "mapOpen", "filterDiatonic", "instNotes", "ownLow", "ownHigh", "ownNotes", "pianoOpen", "fretOpen", "fbLight", "vpSyl", "vpLayoutC", "vpSound", "vpLight", "vpLitLook", "vpColors", "vpColorSet", "vpColorBy", "vpColorLook", "madeLength", "madeSixteenths", "madeBigLeaps", "madeWarm", "madeScale", "madeMeter", "madeBlue", "madeTopOn", "madeTop", "madeSwing", "findOpen", "findKind", "findIv", "findEnd", "findWhere", "findUneven", "findRepeats", "findIvMin", "findEndMin", "roundVoices", "roundMe", "roundTimes", "roundVoiceSound", "roundLevel", "listenCat", "listenWhat", "listenGap", "listenEnd", "listenShow", "listenOrder", "listenTimes", "listenSpeed", "listenDoFirst"];
 // v0.178: each window saves only the settings changed in it since it last saw them; the others are
 // written as they are in storage now. So another window or tab of the app, opened earlier, can't
 // write its older values over a newer sync or setting (Lynn's lost sync). A setting not yet in
@@ -29110,7 +29251,7 @@ function abcPasted(box, start, end, decoded) {
     msSay(lead + T("abc.pasteRefused"), "warn");
     return;
   }
-  const text = songTextAs(first.r.text, MINOR_WAY);
+  const text = first.r.text;      // v0.336: the converter writes it the Settings way already
   songUndo.set(box.value.slice(0, start) + text + box.value.slice(end));
   box.setSelectionRange(start, start);
   box.dispatchEvent(new Event("input", { bubbles: true }));
@@ -30023,7 +30164,7 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
     if (lost.length) L.splice(L.indexOf("") + 1, 0, ...lost.map(t => CHECK_NOTE_LABEL + " " + t));
   }
   if (problems.length) return refuse();
-  return { text: L.join("\n").replace(/\n+$/, "") + "\n", title, problems };
+  return { text: songTextSettingsWay(L.join("\n").replace(/\n+$/, "") + "\n"), title, problems };   // v0.336: the Settings way (do-based by default)
 }
 
 // ---------- ABC notation (v0.271) ----------
@@ -30782,7 +30923,7 @@ function songAsText() {
       cPhr.forEach((p, k) => L.push(partComment(vp.name, p), notesOf(vp.chorus[k]), ""));
     }
   }
-  return L.join("\n").replace(/\n+$/, "") + "\n";
+  return songTextSettingsWay(L.join("\n").replace(/\n+$/, "") + "\n");     // v0.336: the Settings way (do-based by default)
 }
 function copyBuiltInSong() {
   if (SONG.mine || !msOkToLeave()) return;
