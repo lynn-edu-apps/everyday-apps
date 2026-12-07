@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.332</title>
+<title>Melodies by Ear v0.335</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1026,6 +1026,8 @@
   #backupAllStatus.warn { color: var(--warn); }
   .backup-all .mine-btns { margin-top: 4px; }
   #msStatus.ok { color: var(--teal); }
+  /* v0.333: Save refused (a title another song has): hard to miss */
+  #msStatus.ms-refused { font-weight: 700; padding: 8px 10px; border: 2px solid var(--warn); border-radius: 8px; }
   .ms-problems { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
   .ms-problems li { color: var(--warn); font-size: .9rem; cursor: pointer; }
   .ms-problems li.copied { text-decoration: underline; }
@@ -1715,7 +1717,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.332</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.335</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -4075,10 +4077,11 @@ const STRINGS = {
     "unsavedOption": "New song (not saved yet)",
     "untitled": "Untitled song",
     "brokenOption": "{title} (has mistakes)",
-    "template": "Melodies by Ear song\nTitle: My song\nKey: C\nTime: 4/4\nTempo: 100\n\n# Lines starting with # are notes to yourself.\n# Notes: syllable:length, the length in eighth notes (2 = a quarter note).\n# Words: one syllable per note; - splits a word, _ holds a syllable.\n\nVerse 1\n| do:2 re:2 mi:2 do:2 | mi:2 fa:2 so:4\nHere are the words for it now,\n\n| so:1 la:1 so:1 fa:1 mi:2 do:2 | re:2 ti,:2 do:4\nAnd a sec-ond line to sing a-long.\n",
+    "template": "Melodies by Ear song\nTitle: My song\nKey: C\nTime: 4/4\nTempo: 100\n\n# Lines starting with # are notes to yourself.\n# Notes: syllable:length, the length in eighth notes (2 = a quarter note).\n# Words: one syllable per note; - splits a word, _ holds a syllable.\n# A minor key: Key: E minor, then a line Minor: do-based (or Minor: la-based).\n\nVerse 1\n| do:2 re:2 mi:2 do:2 | mi:2 fa:2 so:4\nHere are the words for it now,\n\n| so:1 la:1 so:1 fa:1 mi:2 do:2 | re:2 ti,:2 do:4\nAnd a sec-ond line to sing a-long.\n",
     "line": "Line {n}: {msg}",
     "lineWarn": "Line {n} (a warning; the song can still open): {msg}",
     "checkNote": "{text} (Delete this “# check:” line once it’s right.)",
+    "minorAdded": "Minor: do-based was added, since this minor song didn’t say how its notes are named. If they’re named with la as the home note, change it to Minor: la-based.",
     "needFirstLine": "a song’s first line must be “{line}” (then Title:, Key: and Time:).",
     "firstLineWhere": "“{line}” goes only on the song’s first line.",
     "needTitle": "the song needs a Title: line in its header.",
@@ -4089,6 +4092,7 @@ const STRINGS = {
     "badTime": "can’t read the time “{v}”. Use {list}.",
     "badMinor": "can’t read “{v}”. Write Minor: do-based (do is the home note) or Minor: la-based (la is the home note).",
     "minorNotMinor": "a Minor: line is only for a minor key (for example Key: E minor).",
+    "needMinor": "a minor key needs a Minor: line under it: Minor: do-based (do is the home note) or Minor: la-based (la is the home note). The song isn’t changed until it has one.",
     "commentEmpty": "this Comment: line has nothing after it.",
     "commentPart": "a Comment: line can’t go in a harmony part; put it above the melody’s line.",
     "commentWords": "a Comment: line goes above a notes line, not between a notes line and its words.",
@@ -4192,6 +4196,8 @@ const STRINGS = {
     "saved": "Saved. Tap Open this song to use it.",
     "savedOpen": "Saved. This song is open now: tap Open this song to load your changes.",
     "savedBroken": "Saved, with mistakes to fix before it can open:",
+    "titleTaken": "Not saved! You already have a song called “{title}”. Change its Title: line to a name of its own, then tap Save.",
+    "savedRenamed": "Saved as “{title}”, since you already have a song called “{taken}”.",
     "cantOpen": "Fix the mistakes first; a song with mistakes can’t open:",
     "saveAndOpen": "This song has changes that aren’t saved. Save them and open it?",
     "discard": "This song has changes that aren’t saved. Leave them?",
@@ -4964,12 +4970,16 @@ function normalizeBreaks(text) {
     .replace(/[\u2028\u2029\u0085\r]/g, "\n");
 }
 
-// "Name", or "Name (2)", "Name (3)"… if that's taken
+// "Name", or "Name (2)", "Name (3)"… if that's taken (v0.333: capitals and spaces at the ends aside)
+const nameKey = name => String(name).trim().toLowerCase();
+const nameTaken = (taken, name) => taken.some(t => nameKey(t) === nameKey(name));
 function uniqueName(taken, name) {
   let candidate = name, n = 2;
-  while (taken.includes(candidate)) candidate = `${name} (${n++})`;
+  while (nameTaken(taken, candidate)) candidate = `${name} (${n++})`;
   return candidate;
 }
+// The song's text with its Title: line changed (v0.333: here, a function, so the store reader can use it at startup)
+function withTitle(text, title) { return text.replace(/^(\s*title\s*:\s*).*$/im, (m, lead) => lead + title); }
 // today's date for file names, as 2026-11-09 (local time)
 const fileDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const fileSlug = name => name.trim().toLowerCase().replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, "-") || "lyrics";
@@ -7438,6 +7448,7 @@ Lord Je-sus will hear him sing. Oh!
 const SONGBOOK_GOD_REST_TEXT = `Melodies by Ear song
 Title: God Rest Ye Merry, Gentlemen
 Key: E minor
+Minor: do-based
 Time: 4/4
 Tempo: 112
 
@@ -7449,44 +7460,44 @@ Tempo: 112
 
 Verse 1
 
-(la,:2) | la,:2 mi:2 mi:2 re:2 | do:2 ti,:2 la,:2
+(do:2) | do:2 so:2 so:2 fa:2 | me:2 re:2 do:2
 Chords: | Em B7@3 | Em D@2 C@3
 Modern chords: | Fmaj7@3 | Em7 Bm7@3
 God rest ye mer-ry gen-tle-men,
 
-(so,:2) | la,:2 ti,:2 do:2 re:2 | mi:6
+(te,:2) | do:2 re:2 me:2 fa:2 | so:6
 Chords: G@4 | C B@2 Em@3 Am/C@4 | B
 Modern chords: | Cmaj7 F7@3 | F♯m7♭5
 let noth-ing you dis-may,
 
-(la,:2) | la,:2 mi:2 mi:2 re:2 | do:2 ti,:2 la,:2
+(do:2) | do:2 so:2 so:2 fa:2 | me:2 re:2 do:2
 Chords: Em@4 | Em B7@3 | Em D@2 C@3
 Modern chords: F♯m7♭5/B@4 | Fmaj7@3 | Em7 Bm7@3
 Re-mem-ber Christ our Sav_-ior
 
-(so,:2) | la,:2 ti,:2 do:2 re:2 | mi:6
+(te,:2) | do:2 re:2 me:2 fa:2 | so:6
 Chords: G@4 | C B@2 Em@3 Am/C@4 | B
 Modern chords: | C F7@3 | Bm7
 was born on Christ-mas Day;
 
-(mi:2) | fa:2 re:2 mi:2 fa:2 | so:2 la:2 mi:2
+(so:2) | le:2 fa:2 so:2 le:2 | te:2 do':2 so:2
 Chords: Em@4 | Am D/F♯@2 G@3 C/E@4 | G7/B C@2 G@3
 Modern chords: E7♭9@4 | Am7 E7sus4@3 B♭m6@4 | Am7 D♯°7@3
 To save us all from Sa-tan's power
 
-(re:2) | do:2 la,:2 ti,:2 do:2 | re:4
+(fa:2) | me:2 do:2 re:2 me:2 | fa:4
 Chords: B7@4 | Em Edim@2 Bm/D@3 G/B@4 | D7
 Modern chords: | Em7 Bm7@3 | E♭7
 when we were gone a-stray.
 
 Chorus
 
-(do:2 re:2) | mi:4 fa:2 mi:2 | mi:2 re:2 do:2 ti,:2 | la,:4 do:1 ti,:1 la,:2 | re:4
+(me:2 fa:2) | so:4 le:2 so:2 | so:2 fa:2 me:2 re:2 | do:4 me:1 re:1 do:2 | fa:4
 Chords: | Em C@3 G@4 | G D/A@2 G/B@3 B@4 | Em A7@4 | D
 Modern chords: Am7/D@3 | G7 | F♯m7♭5 B7@3 | Fmaj7 Em7@3 | C7
 O_ tid-ings of com_-fort and joy; com-fort and joy;
 
-(do:2 re:2) | mi:2 fa:2 so:2 la:2 | mi:2 re:2 do:2 ti,:2 | la,:6
+(me:2 fa:2) | so:2 le:2 te:2 do':2 | so:2 fa:2 me:2 re:2 | do:6
 Chords: G/B@3 D7/A@4 | G C/E@2 G/B@3 C@4 | B D/A@2 B7♯5@3 B7@4 | Em
 Modern chords: Am7/D@3 | F7 E7+9@3 | F♯m7♭5 B7♭9@3 | Em
 O_ tid_-ings of com_-fort and joy.
@@ -8414,6 +8425,7 @@ Title: I've Been Working on the Railroad
 Key: F
 Time: 4/4
 Tempo: 120
+Swing: 60%, dotted rhythms too
 
 # Converted from the MusicXML file I_VE BEEN WORKING ON THE RAILROAD.xml (The Public Domain Song Anthology, by David Berger and Chuck Israels) on 2026-11-27 (app v0.232, whose converter reads its triplets), then arranged by hand. The notes and both sets of chords are the file's; the words are the file's, its only verse.
 # Before v0.232 this song came from The American Song Treasury (Raph), in 6/8, typed from a scan, with several mistakes in the notes (Lynn). The Anthology writes it in 4/4, with dotted rhythms.
@@ -8989,7 +9001,7 @@ On Christ-mas day in the morn-ing.
 const SONGBOOK_EMMANUEL_TEXT = `Melodies by Ear song
 Title: O Come, O Come, Emmanuel
 Key: E minor
-Minor: la-based
+Minor: do-based
 Time: 4/4
 
 # Words: Latin "Veni, veni, Emmanuel", translated by John Mason Neale,
@@ -9001,29 +9013,29 @@ Time: 4/4
 
 Verse 1
 
-(la,:2) | do:2 mi:2 mi:2 mi:2 | re:2 fa:2 mi:2 re:2 | do:6
+(do:2) | me:2 so:2 so:2 so:2 | fa:2 le:2 so:2 fa:2 | me:6
 Chords: Em@4 | Em | Am D@4 | G
 O come, O come, Em-man__-u-el,
 
-(re:2) | mi:2 do:2 la,:2 do:2 | re:2 ti,:2 la,:2 so,:2 | la,:6
+(fa:2) | so:2 me:2 do:2 me:2 | fa:2 re:2 do:2 te,:2 | do:6
 Chords: D@4 | G C@3 | D7 Bm@4 | Em
 And ran-som cap-tive Is__-ra-el,
 
-(re:2) | re:2 la,:2 la,:2 ti,:2 | do:4 ti,:2 la,:2 | so,:6
+(fa:2) | fa:2 do:2 do:2 re:2 | me:4 re:2 do:2 | te,:6
 Chords: | Am | Em B7@3 Em@4 | D
 That mourns in lone-ly ex_-ile here,
 
-(do:2) | re:2 mi:2 mi:2 mi:2 | re:2 fa:2 mi:2 re:2 | do:6
+(me:2) | fa:2 so:2 so:2 so:2 | fa:2 le:2 so:2 fa:2 | me:6
 Chords: Em@4 | D Bm@2 | Am D@4 | G
 Un-til the Son of God__ ap-pear.
 
 Chorus
 
-(so:2) | so:6 mi:2 | mi:6 mi:2 | re:2 fa:2 mi:2 re:2 | do:6
+(te:2) | te:6 so:2 | so:6 so:2 | fa:2 le:2 so:2 fa:2 | me:6
 Chords: | D Em@4 | Bm G@4 | Am D@4 | Em
 Re-joice, re-joice! Em-man__-u-el
 
-(re:2) | mi:2 do:2 la,:2 do:2 | re:2 ti,:2 la,:2 so,:2 | la,:6
+(fa:2) | so:2 me:2 do:2 me:2 | fa:2 re:2 do:2 te,:2 | do:6
 Chords: D@4 | G C@3 | Am Bm@4 | Em
 shall come to Thee, O Is__-ra-el!
 
@@ -9309,7 +9321,7 @@ Sounds through the earth and skies.
 const SONGBOOK_WHAT_CHILD_TEXT = `Melodies by Ear song
 Title: What Child Is This?
 Key: D minor
-Minor: la-based
+Minor: do-based
 Time: 3/4
 
 # Words: William Chatterton Dix, 1865. Tune: "Greensleeves", English,
@@ -9318,37 +9330,37 @@ Time: 3/4
 
 Verse 1
 
-(la,:2) | do:4 re:2 | mi:3 fa:1 mi:2 | re:4 ti,:2 | so,:3 la,:1
+(do:2) | me:4 fa:2 | so:3 le:1 so:2 | fa:4 re:2 | te,:3 do:1
 Chords: Dm@3 | Dm | F | C | Am
 What Child is this_ who, laid to rest_
 
-(ti,:2) | do:4 la,:2 | la,:3 si,:1 la,:2 | ti,:4 si,:2 | mi,:4
+(re:2) | me:4 do:2 | do:3 ti,:1 do:2 | re:4 ti,:2 | so,:4
 Chords: | Dm | Bb | A7 | A7
 On Ma-ry's lap_ is sleep_-ing?
 
-(la,:2) | do:4 re:2 | mi:3 fa:1 mi:2 | re:4 ti,:2 | so,:3 la,:1
+(do:2) | me:4 fa:2 | so:3 le:1 so:2 | fa:4 re:2 | te,:3 do:1
 Chords: Dm@3 | Dm | F | C | Am
 Whom an-gels greet_ with an-thems sweet,_
 
-(ti,:2) | do:3 ti,:1 la,:2 | si,:3 fi,:1 si,:2 | la,:6 | la,:6
+(re:2) | me:3 re:1 do:2 | ti,:3 la,:1 ti,:2 | do:6 | do:6
 Chords: | Dm | A7 | Dm | Dm
 While shep_-herds watch_ are keep-ing?
 
 Chorus
 
-| so:6 | so:3 fi:1 mi:2 | re:4 ti,:2 | so,:3 la,:1
+| te:6 | te:3 la:1 so:2 | fa:4 re:2 | te,:3 do:1
 Chords: | F | F | C | Am
 This, this_ is Christ the King,_
 
-(ti,:2) | do:4 la,:2 | la,:3 si,:1 la,:2 | ti,:4 si,:2 | mi,:6
+(re:2) | me:4 do:2 | do:3 ti,:1 do:2 | re:4 ti,:2 | so,:6
 Chords: | Dm | Bb | A7 | A7
 Whom shep-herds guard_ and an-gels sing;
 
-| so:6 | so:3 fi:1 mi:2 | re:4 ti,:2 | so,:3 la,:1
+| te:6 | te:3 la:1 so:2 | fa:4 re:2 | te,:3 do:1
 Chords: | F | F | C | Am
 Haste, haste,_ to bring Him laud,_
 
-(ti,:2) | do:3 ti,:1 la,:2 | si,:3 fi,:1 si,:2 | la,:6 | la,:4
+(re:2) | me:3 re:1 do:2 | ti,:3 la,:1 ti,:2 | do:6 | do:4
 Chords: | Dm | A7 | Dm | Dm
 The Babe,_ the Son_ of Ma-ry.
 
@@ -9385,7 +9397,7 @@ The Babe,_ the Son_ of Ma-ry.
 const SONGBOOK_CAT_CAME_BACK_TEXT = `Melodies by Ear song
 Title: The Cat Came Back
 Key: E minor
-Minor: la-based
+Minor: do-based
 Time: 4/4
 
 # Words and tune: Harry S. Miller, 1893. Melody and verses 1-3 from
@@ -9399,62 +9411,62 @@ Time: 4/4
 
 Verse 1
 
-(r:1 r:1) | la,:2 la,:1 la,:1 ti,:1 ti,:1 ti,:2 | do:1 do:1 la,:1 do:1 ti,:3
+(r:1 r:1) | do:2 do:1 do:1 re:1 re:1 re:2 | me:1 me:1 do:1 me:1 re:3
 Chords: | Em D@3 | C B7@3
 Old Mis-ter John-son had trou-bles of his own.
 
-(mi,:1) | la,:1 la,:1 la,:1 la,:1 ti,:3 ti,:1 | do:1 do:1 la,:1 do:1 ti,:3
+(so,:1) | do:1 do:1 do:1 do:1 re:3 re:1 | me:1 me:1 do:1 me:1 re:3
 Chords: | Em D@3 | C B7@3
 He had a yel-low cat which would-n't leave its home;
 
-(mi,:1) | mi:2 mi:1 mi:1 re:2 ti,:2 | do:1 do:1 la,:1 do:1 ti,:3
+(so,:1) | so:2 so:1 so:1 fa:2 re:2 | me:1 me:1 do:1 me:1 re:3
 Chords: | Em D@3 | C B7@3
 He tried and he tried to give the cat a-way,
 
-(mi,:1) | la,:1 la,:1 la,:1 la,:1 ti,:2 ti,:1 ti,:1 | do:2 la,:1 do:1 ti,:2
+(so,:1) | do:1 do:1 do:1 do:1 re:2 re:1 re:1 | me:2 do:1 me:1 re:2
 Chords: | Em D@3 | C B7@3
 he gave it to a man go-in' far, far a-way.
 
 Chorus
 
-(mi,:1 mi,:1) | la,:2 mi:2 re:3 la,:1 | do:1 la,:1 do:2 ti,:3
+(so,:1 so,:1) | do:2 so:2 fa:3 do:1 | me:1 do:1 me:2 re:3
 Chords: | Em D@3 | C B7@3
 But the cat came back the ver-y next day.
 
-(mi,:1) | la,:2 mi:2 re:3 la,:1 | la,:1 ti,:1 do:1 re:1 mi:1 ti,:1
+(so,:1) | do:2 so:2 fa:3 do:1 | do:1 re:1 me:1 fa:1 so:1 re:1
 Chords: | Em D@3 | C B7@3
 The cat came back, we thought he was a gon-er,
 
-(mi,:1 mi,:1) | la,:2 mi:2 re:3 la,:1 | do:2 ti,:1 la,:1 ti,:2 mi,:2 | la,:6
+(so,:1 so,:1) | do:2 so:2 fa:3 do:1 | me:2 re:1 do:1 re:2 so,:2 | do:6
 Chords: | Em D@3 | C B7@3 | Em
 but the cat came back; it just could-n't stay a-way!
 
 Verse 2
 
-(mi,:1 mi,:1) | la,:1 la,:1 la,:1 la,:1 ti,:1 ti,:1 ti,:2 | do:1 do:1 la,:1 do:1 ti,:1 ti,:2
+(so,:1 so,:1) | do:1 do:1 do:1 do:1 re:1 re:1 re:2 | me:1 me:1 do:1 me:1 re:1 re:2
 Now the man a-round the cor-ner swore he'd kill the cat on sight.
 
-(mi,:1) | la,:1 la,:1 la,:1 la,:1 ti,:1 ti,:2 ti,:1 | do:1 do:1 la,:1 do:1 ti,:3
+(so,:1) | do:1 do:1 do:1 do:1 re:1 re:2 re:1 | me:1 me:1 do:1 me:1 re:3
 He load-ed up his shot-gun with nails and dy-na-mite.
 
-(mi,:1) | mi:1 mi:1 mi:1 mi:1 re:1 re:1 ti,:1 ti,:1 | do:1 do:1 la,:1 do:1 ti,:3 mi,:1
+(so,:1) | so:1 so:1 so:1 so:1 fa:1 fa:1 re:1 re:1 | me:1 me:1 do:1 me:1 re:3 so,:1
 He wait-ed and he wait-ed for the cat to come a-round,_
 
-| la,:1 la,:1 la,:1 la,:1 ti,:1 ti,:1 ti,:1 ti,:1 | do:1 do:1 la,:1 do:1 ti,:2
+| do:1 do:1 do:1 do:1 re:1 re:1 re:1 re:1 | me:1 me:1 do:1 me:1 re:2
 nine-ty-se-ven pie-ces of the man is all they found.
 
 Verse 3
 
-(mi,:1 mi,:1) | la,:2 la,:1 la,:1 ti,:1 ti,:1 ti,:2 | do:1 do:1 la,:1 do:1 ti,:3 mi,:1
+(so,:1 so,:1) | do:2 do:1 do:1 re:1 re:1 re:2 | me:1 me:1 do:1 me:1 re:3 so,:1
 Then he gave it to a man_ going up in a bal-loon.
 
-| la,:1 la,:1 la,:1 la,:1 ti,:1 ti,:2 ti,:1 | do:1 do:1 la,:1 do:1 ti,:2
+| do:1 do:1 do:1 do:1 re:1 re:2 re:1 | me:1 me:1 do:1 me:1 re:2
 told him for to take it to the man on the moon.
 
-(ti,:1 mi,:1) | mi:2 mi:1 mi:1 re:1 re:1 ti,:1 ti,:1 | do:2 la,:2 ti,:3
+(re:1 so,:1) | so:2 so:1 so:1 fa:1 fa:1 re:1 re:1 | me:2 do:2 re:3
 The bal-loon came down a-bout nine-ty miles a-way,
 
-(mi,:1) | la,:1 la,:1 la,:1 la,:1 ti,:2 ti,:1 ti,:1 | do:2 la,:1 do:1 ti,:2
+(so,:1) | do:1 do:1 do:1 do:1 re:2 re:1 re:1 | me:2 do:1 me:1 re:2
 Where he is now, I would-n't dare to say.__
 
 Verse 4
@@ -12379,6 +12391,7 @@ Verse 4
 const SONGBOOK_JOHNNYMARCHING_TEXT = `Melodies by Ear song
 Title: When Johnny Comes Marching Home
 Key: G minor
+Minor: do-based
 Time: 6/8
 Tempo: 92
 
@@ -12388,42 +12401,42 @@ Tempo: 92
 
 Verse 1
 
-(la,:1) | mi,:1 la,:1 la,:1 la,:2 ti,:1 | do:2 ti,:1 do:2
+(do:1) | so,:1 do:1 do:1 do:2 re:1 | me:2 re:1 me:2
 Chords: | Gm |
 Modern chords: |  | E♭7
 When John-ny comes march-ing home a-gain,
 
-(la,:1) | so,:3~ so,:2 mi,:1 | so,:3~ so,:2
+(do:1) | te,:3~ te,:2 so,:1 | te,:3~ te,:2
 Chords: | B♭ |
 Modern chords: | B♭ | D7
 Hur-rah,_ hur-rah!_
 
-(la,:1) | mi,:1 la,:1 la,:1 la,:2 ti,:1 | do:2 ti,:1 do:2
+(do:1) | so,:1 do:1 do:1 do:2 re:1 | me:2 re:1 me:2
 Chords: | Gm |
 Modern chords: | Gm | E♭7
 We'll give him a hear-ty wel-come then,
 
-(re:1) | mi:3~ mi:2 do:1 | mi:3~ mi:2
+(fa:1) | so:3~ so:2 me:1 | so:3~ so:2
 Chords: | B♭ | D7
 Modern chords: | B♭ | D7+9
 Hur-rah,_ hur-rah!_
 
-(do:0.5 re:0.5) | mi:2 mi:1 mi:1 re:1 do:1 | re:2 re:1 re:2
+(me:0.5 fa:0.5) | so:2 so:1 so:1 fa:1 me:1 | fa:2 fa:1 fa:2
 Chords: | B♭ | F
 Modern chords: |  | Am7 D7@2
 The_ men will cheer,_ the boys will shout,
 
-(ti,:1) | do:2 do:1 do:1 ti,:1 la,:1 | ti,:2 ti,:1 ti,:1
+(re:1) | me:2 me:1 me:1 re:1 do:1 | re:2 re:1 re:1
 Chords: | Gm | D7
 Modern chords: F♯°@2.667 | Gm Em7♭5@2 | E♭7 D7+9@2
 The la-dies, they_ will all turn out,
 
-(do:1 re:1) | mi:3 re:3 | do:3
+(me:1 fa:1) | so:3 fa:3 | me:3
 Chords: | B♭ F/C@2 | Gm/D
 Modern chords: | Cm@2 | C♯°
 And we'll all feel gay,
 
-(ti,:3) | mi,:1 la,:1 la,:1 la,:2 si,:1 | la,:3~ la,:2
+(re:3) | so,:1 do:1 do:1 do:2 ti,:1 | do:3~ do:2
 Chords: D7@2 | Gm D7@2.667 | Gm
 Modern chords: D7@2 | Gm/D Am7♭5@2 D7@2.667 | Gm
 When John-ny comes march-ing home._
@@ -14800,6 +14813,7 @@ O-'Shea.
 const SONGBOOK_LOWBRIDGE_TEXT = `Melodies by Ear song
 Title: Low Bridge! Everybody Down (Fifteen Years on the Erie Canal)
 Key: E minor
+Minor: la-based
 Time: 4/4
 Tempo: 104
 
@@ -15232,24 +15246,42 @@ Categories: Teaching songs
 Comment: Song for melodic intervals moving down from do
 
 # Words and Music by Lynn Robinson Dec 2026
+# v4 (chat #61): each instruction line split into two lines of one bar
+# v5 (chat #61): from "Now use finger 4" on, every te at string 1 fret 3
 
 Verse 1
 
-| do':2 do':2 do':2 do':2 | do':2 te:2 do':4
-Frets: | 1.5 1.5 1.5 1.5 | 1.5 2.8 1.5
-String 1 fret 5, that's our D
+| do':2 do':2 do':2 do':2
+Frets: | 1.5 1.5 1.5 1.5
+String 1 fret 5,
 
-| do':2 do':1 do':1 do':2 (do':1 do':1) | do':1 do':1 te:2 do':4
-Frets: | 1.5 1.5 1.5 1.5 1.5 1.5 | 1.5 1.5 2.8 1.5
-Use fin-ger 1, on a u-ku-le-le
+| do':2 te:2 do':4
+Frets: | 1.5 2.8 1.5
+that's our D
 
-| do':2 te:2 do':1 do':1 do':2 | do':1 do':1 te:2 do':4
-Frets: | 1.5 2.8 1.5 1.5 1.5 | 1.5 1.5 2.8 1.5
-For the low-er note, here's what you do
+| do':2 do':1 do':1 do':2
+Frets: | 1.5 1.5 1.5 1.5
+Use fin-ger 1,
 
-| do':2 te:1 te:1 do':1 do':1 do':2 | do':2 te:1 te:1 do':4
-Frets: | 1.5 2.8 2.8 1.5 1.5 1.5 | 1.5 2.8 2.8 1.5
-Use an-y fin-ger on, string num-ber two
+(do':1 do':1) | do':1 do':1 te:2 do':4
+Frets: 1.5 1.5 | 1.5 1.5 2.8 1.5
+on a u-ku-le-le
+
+| do':2 te:2 do':1 do':1 do':2
+Frets: | 1.5 2.8 1.5 1.5 1.5
+For the low-er note,
+
+| do':1 do':1 te:2 do':4
+Frets: | 1.5 1.5 2.8 1.5
+here's what you do
+
+| do':2 te:1 te:1 do':1 do':1 do':2
+Frets: | 1.5 2.8 2.8 1.5 1.5 1.5
+Use an-y fin-ger on,
+
+| do':2 te:1 te:1 do':4
+Frets: | 1.5 2.8 2.8 1.5
+string num-ber two
 
 | do':2 so:2 do':4 | do':2 so:2 do':4
 Frets: | 1.5 2.5 1.5 | 1.5 2.5 1.5
@@ -15275,13 +15307,21 @@ Mi-nor sec-ond, do ti do do,
 Frets: | 1.5 1.5 1.5 | 1.5 1.5 1.5
 U-ni-son, do do do,
 
-| do':2 do':1 te:1 do':1 do':1 do':1 (do':1) | do':2 te:1 te:1 do':4
-Frets: | 1.5 1.5 2.8 1.5 1.5 1.5 1.5 | 1.5 2.8 2.8 1.5
-Now for the low-er note, that comes af-ter D
+| do':2 do':1 te:1 do':1 do':1 do':1
+Frets: | 1.5 1.5 2.8 1.5 1.5 1.5
+Now for the low-er note,
 
-| do':2 te:1 te:1 do':1 do':1 do':2 | do':2 te:1 te:1 do':4
-Frets: | 1.5 2.8 2.8 1.5 1.5 1.5 | 1.5 2.8 2.8 1.5
-Use an-y fin-ger on, string num-ber three
+(do':1) | do':2 te:1 te:1 do':4
+Frets: 1.5 | 1.5 2.8 2.8 1.5
+that comes af-ter D
+
+| do':2 te:1 te:1 do':1 do':1 do':2
+Frets: | 1.5 2.8 2.8 1.5 1.5 1.5
+Use an-y fin-ger on,
+
+| do':2 te:1 te:1 do':4
+Frets: | 1.5 2.8 2.8 1.5
+string num-ber three
 
 | do':2 me:2 do':4 | do':2 me:2 do':4
 Frets: | 1.5 3.5 1.5 | 1.5 3.5 1.5
@@ -15303,13 +15343,21 @@ Tri_-tone, do fi do,
 Frets: | 1.5 3.9 1.5 | 1.5 3.9 1.5
 Per-fect fourth, do so do,
 
-| do':2 do':2 do':1 do':1 do':2 | do':1 do':1 te:2 do':4
-Frets: | 1.5 1.5 1.5 1.5 1.5 | 1.5 1.5 1.3 1.5
-Now use fin-ger 4, on the same D
+| do':2 do':2 do':1 do':1 do':2
+Frets: | 1.5 1.5 1.5 1.5 1.5
+Now use fin-ger 4,
 
-| do':1 do':1 do':2 do':3 (do':1) | do':1 do':1 te:1 te:1 do':4
-Frets: | 1.5 1.5 1.5 1.5 1.5 | 1.5 1.5 1.3 1.3 1.5
-On the same string, the sec-ond note will be
+| do':1 do':1 te:2 do':4
+Frets: | 1.5 1.5 1.3 1.5
+on the same D
+
+| do':1 do':1 do':2 do':3
+Frets: | 1.5 1.5 1.5 1.5
+On the same string,
+
+(do':1) | do':1 do':1 te:1 te:1 do':4
+Frets: 1.5 | 1.5 1.5 1.3 1.3 1.5
+the sec-ond note will be
 
 | do':2 ti:2 do':1 do':3 | do':2 ti:2 do':1 do':3
 Frets: | 1.5 1.4 1.5 1.5 | 1.5 1.4 1.5 1.5
@@ -15327,13 +15375,21 @@ Mi-nor third, do la do,
 Frets: | 1.5 1.1 1.5 | 1.5 1.1 1.5
 Ma-jor third, do le do,
 
-| do':2 te:2 do':1 do':1 do':2 | do':1 do':1 te:2 do':4
-Frets: | 1.5 2.8 1.5 1.5 1.5 | 1.5 1.5 2.8 1.5
-For the low-er note, here's what you do
+| do':2 te:2 do':1 do':1 do':2
+Frets: | 1.5 1.3 1.5 1.5 1.5
+For the low-er note,
 
-| do':2 te:1 te:1 do':1 do':1 do':2 | do':2 te:1 te:1 do':4
-Frets: | 1.5 2.8 2.8 1.5 1.5 1.5 | 1.5 2.8 2.8 1.5
-Use an-y fin-ger on, string num-ber two
+| do':1 do':1 te:2 do':4
+Frets: | 1.5 1.5 1.3 1.5
+here's what you do
+
+| do':2 te:1 te:1 do':1 do':1 do':2
+Frets: | 1.5 1.3 1.3 1.5 1.5 1.5
+Use an-y fin-ger on,
+
+| do':2 te:1 te:1 do':4
+Frets: | 1.5 1.3 1.3 1.5
+string num-ber two
 
 | do':2 so:2 do':4 | do':2 so:2 do':4
 Frets: | 1.5 2.5 1.5 | 1.5 2.5 1.5
@@ -15355,13 +15411,21 @@ Mi-nor sixth, do mi do,
 Frets: | 1.5 2.1 1.5 | 1.5 2.1 1.5
 Ma-jor sixth, do me do,
 
-| do':2 do':1 te:1 do':1 do':1 do':1 (do':1) | do':2 te:1 te:1 do':4
-Frets: | 1.5 1.5 2.8 1.5 1.5 1.5 1.5 | 1.5 2.8 2.8 1.5
-Now for the low-er note, that comes af-ter D
+| do':2 do':1 te:1 do':1 do':1 do':1
+Frets: | 1.5 1.5 1.3 1.5 1.5 1.5
+Now for the low-er note,
 
-| do':2 te:1 te:1 do':1 do':1 do':2 | do':2 te:1 te:1 do':4
-Frets: | 1.5 2.8 2.8 1.5 1.5 1.5 | 1.5 2.8 2.8 1.5
-Use an-y fin-ger on, string num-ber three
+(do':1) | do':2 te:1 te:1 do':4
+Frets: 1.5 | 1.5 1.3 1.3 1.5
+that comes af-ter D
+
+| do':2 te:1 te:1 do':1 do':1 do':2
+Frets: | 1.5 1.3 1.3 1.5 1.5 1.5
+Use an-y fin-ger on,
+
+| do':2 te:1 te:1 do':4
+Frets: | 1.5 1.3 1.3 1.5
+string num-ber three
 
 | do':2 me:2 do':4 | do':2 me:2 do':4
 Frets: | 1.5 3.5 1.5 | 1.5 3.5 1.5
@@ -17616,12 +17680,22 @@ const CHORDS_LABEL = "Chords:", MODERN_CHORDS_LABEL = "Modern chords:";
 const CHORDS_LINE_RE = /^(modern\s+)?chords\s*:(.*)$/i;
 // v0.222: "Minor: do-based" or "Minor: la-based" (with a minor Key: line) says how a minor song's
 // notes are named: do-based, do is the key note (me, le, te lowered; la, ti the raised 6th and
-// 7th), and Nashville numbers and Roman numerals count from it; la-based (no line means la-based,
-// as every file before v0.222 was written), do is the relative major's key note and the home
-// note is la. Part of the file format, so not translated. The app stores a song as typed and
-// shows it the setting's way (songTextAs); readMySong reads a do-based text as its la-based one.
+// 7th), and Nashville numbers and Roman numerals count from it; la-based, do is the relative
+// major's key note and the home note is la. Part of the file format, so not translated. The app
+// stores a song as typed and shows it the setting's way (songTextAs); readMySong reads a do-based
+// text as its la-based one. v0.333 (Lynn, chat #60/#63): a minor song must have the line (a mistake
+// without it, mysongs.needMinor), and a song without it is never rewritten, so nothing changes
+// behind the writer's back (before v0.333 no line meant la-based, and the box rewrote a do-typed
+// song's syllables). v0.335 (Lynn, chat #63: do-based is the default for everything, never la-based
+// unless a song says so): a minor song with no line saved before v0.333, or in an imported file, gets
+// "Minor: do-based" and a "# check:" line (Check lists it as a warning) (withUnmarkedMinorLine;
+// readMySongsStore, MY_SONGS_MINOR_LINES; addMySongs). The app's own writers say la-based outright
+// (minorHeadLines: they write the stored names), and the box shows them the Settings way.
 const MINOR_LINE_LABEL = "Minor:";
 const MINOR_LINE_TEXT = { do: "do-based", la: "la-based" };
+// v0.334: the header line for a text the app writes with its stored (la-based) names: Copy into My
+// songs and the MusicXML (and so ABC) converter; the box then shows it the Settings way (songTextAs)
+const minorHeadLines = minor => minor ? [MINOR_LINE_LABEL + " " + MINOR_LINE_TEXT.la] : [];
 const minorLineWay = v => ({ "do-based": "do", "do": "do", "la-based": "la", "la": "la" })[String(v).trim().toLowerCase().replace(/\s+/g, "-")] || null;
 // v0.330 (Lynn, chat #62): every song text starts with this line, before Title: (v0.331: the songbook's texts too). It has no colon, so iOS never takes
 // a copied song for a link (a text starting "Title:" got a URL version, which Safari pasted percent-encoded), and a
@@ -17763,9 +17837,10 @@ function barLengths(items) {
   for (const it of items) { if (it.bar) out.push(0); else out[out.length - 1] += it.dur; }
   return out.map(x => Math.round(x * 1000) / 1000);
 }
-// The header's Key: and Minor: lines (their line indexes, the last of each, as the reader takes them)
+// The header's Key: and Minor: lines (their line indexes, the last of each, as the reader takes them;
+// v0.333: and Title:'s)
 function songTextHead(lines) {
-  let key = -1, minor = -1;
+  let key = -1, minor = -1, title = -1;
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i].trim();
     if (!l || l.startsWith("#") || SONG_FIRST_LINE_RE.test(l)) continue;     // v0.330: the first line
@@ -17773,9 +17848,30 @@ function songTextHead(lines) {
     if (!hm) break;
     if (hm[1].toLowerCase() === "key") key = i;
     if (hm[1].toLowerCase() === "minor") minor = i;
+    if (hm[1].toLowerCase() === "title") title = i;
   }
   const value = i => i < 0 ? "" : HEAD_LINE_RE.exec(lines[i].trim())[2];
-  return { key, minor, keyInfo: key < 0 ? null : myKey(value(key)), way: minor < 0 ? "la" : minorLineWay(value(minor)) };
+  return { key, minor, title: title < 0 ? "" : value(title).trim(), keyInfo: key < 0 ? null : myKey(value(key)), way: minor < 0 ? null : minorLineWay(value(minor)) };     // v0.333: no line, no way
+}
+// v0.333: a song text's title, from its header (readMySong's title when the header reads cleanly)
+const songTextTitle = text => songTextHead(normalizeBreaks(String(text)).split("\n")).title;
+// v0.333: a song text's Minor: line set to way ("do" or "la"): the line replaced, or added under
+// the Key: line (lines and h from songTextHead; changes lines in place). songTextAs, and the
+// "Minor: do-based" an unmarked song saved before v0.333 or imported gets (withUnmarkedMinorLine).
+function setMinorLine(lines, h, way) {
+  if (!MINOR_LINE_TEXT[way] || h.key < 0) throw new Error("setMinorLine: needs a Key: line and a way (do or la), not " + way);
+  const label = MINOR_LINE_LABEL + " " + MINOR_LINE_TEXT[way];
+  if (h.minor >= 0) lines[h.minor] = lines[h.minor].replace(/\S.*$/, label);
+  else lines.splice(h.key + 1, 0, label);
+}
+// v0.335 (Lynn): a minor song with no Minor: line, saved before v0.333 or imported, is taken as
+// do-based, the default for everything, with a "# check:" line under it so the writer looks
+function withUnmarkedMinorLine(text) {
+  const lines = normalizeBreaks(String(text)).split("\n"), h = songTextHead(lines);
+  if (!h.keyInfo || h.keyInfo.mode !== "minor" || h.minor >= 0) return text;
+  setMinorLine(lines, h, "do");
+  lines.splice(h.key + 2, 0, CHECK_NOTE_LABEL + " " + T("mysongs.minorAdded"));
+  return lines.join("\n");
 }
 // "do" or "la" for a minor song's text, or null (a major key, no readable key, an unreadable Minor: line)
 function songTextMinorWay(text) {
@@ -17832,9 +17928,7 @@ function songTextAs(text, way) {
       else if (NOTES_LINE_RE.test(l)) lines[i] = mapNoteSyls(raw, x => pitchOf(x) === null ? x : syl(x));
     });
   }
-  const label = MINOR_LINE_LABEL + " " + MINOR_LINE_TEXT[way];
-  if (h.minor >= 0) lines[h.minor] = lines[h.minor].replace(/\S.*$/, label);
-  else lines.splice(h.key + 1, 0, label);
+  setMinorLine(lines, h, way);
   const out = lines.join("\n");
   return out === normalizeBreaks(String(text)) ? text : out;
 }
@@ -18131,7 +18225,7 @@ function readMySong(text, id, opt = {}) {
   if (head.minor) {
     if (!minorLineWay(head.minor.v)) say(head.minor.n, "mysongs.badMinor", { v: head.minor.v });
     else if (key && key.mode !== "minor") say(head.minor.n, "mysongs.minorNotMinor");
-  }
+  } else if (key && key.mode === "minor") say(head.key.n, "mysongs.needMinor");     // v0.333
   if (!head.time) say(0, "mysongs.needTime");
   else if (!(meter = meterOf(head.time.v))) say(head.time.n, "mysongs.badTime", { v: head.time.v, list: meterListText() });
   // Tempo (optional, v0.127): beats per minute in the song's beat, 40 to 200
@@ -18524,13 +18618,26 @@ function readMySong(text, id, opt = {}) {
 // a minor song typed or imported la-based shows do-based when do-based is chosen, and the other
 // way, so the box, Copy, Save to a file and Save all my songs always match the chips; the next
 // save stores it that way. Major songs are as typed.
+// v0.333: songs saved before v0.333 (no MY_SONGS_MINOR_LINES in the store) get a Minor: line if
+// minor with none (v0.335: do-based, with a # check: line); every write stores the marker, so a
+// song typed later without the line stays a mistake, never rewritten. And (Lynn, chat #63) no two
+// songs share a title: a later one with a taken title (capitals aside) gets "(2)", from songs
+// saved before v0.333 (saveMySong refuses a taken title now); stored at the next write.
+const MY_SONGS_MINOR_LINES = "minorLines";
 function readMySongsStore() {
   const d = storeGetJSON(MY_SONGS_STORE);
   if (!d) return [];
   const list = Array.isArray(d.songs) ? d.songs : [];
   const good = list.filter(x => x && typeof x.id === "string" && /^my\d+$/.test(x.id) && typeof x.text === "string");
   if (good.length !== list.length || !Array.isArray(d.songs)) reportError(T("err.mySongsBad", { n: list.length - good.length || 1, key: MY_SONGS_STORE }));
-  return good.map(x => ({ ...x, text: songTextAs(withSongFirstLine(x.text), MINOR_WAY) }));     // v0.330: the first line added
+  const old = d[MY_SONGS_MINOR_LINES] !== true, taken = [];
+  return good.map(x => {
+    let text = withSongFirstLine(x.text);     // v0.330: the first line added
+    if (old) text = withUnmarkedMinorLine(text);     // v0.335: do-based
+    const title = songTextTitle(text);
+    if (title) { const u = uniqueName(taken, title); if (u !== title) text = withTitle(text, u); taken.push(u); }
+    return { ...x, text: songTextAs(text, MINOR_WAY) };
+  });
 }
 const MY_SONG_READS = {};          // id -> what readMySong found, as of startup
 for (const ms of readMySongsStore()) {
@@ -28735,7 +28842,7 @@ function noteOpenSongElsewhere() {
   note.textContent = note.hidden ? "" : T(ms ? "mysongs.openChanged" : "mysongs.openDeleted", { title: SONG.title });
 }
 const writeMySongs = songs => {
-  const ok = storeSet(MY_SONGS_STORE, JSON.stringify({ songs }));    // callers check that it was saved
+  const ok = storeSet(MY_SONGS_STORE, JSON.stringify({ songs, [MY_SONGS_MINOR_LINES]: true }));    // callers check that it was saved (v0.333: the marker)
   if (ok) songsBackup.note("changed", Date.now());
   return ok;
 };
@@ -28745,7 +28852,7 @@ const newMySongId = songs => "my" + (Math.max(0, ...songs.map(x => +x.id.slice(2
 function msSay(text, kind) {
   const st = $("msStatus");
   st.textContent = text;
-  st.className = "hint" + (kind ? " " + kind : "");
+  st.className = "hint" + (kind ? " " + kind : "");     // (v0.333: also drops ms-refused)
 }
 function renderMySongMenu() {
   const songs = readMySongsStore();
@@ -28791,14 +28898,34 @@ function checkMySong() {
   showMySongCheck(r);
   return r;
 }
+// v0.333 (Lynn, chat #63): no two of my songs share a title (capitals aside). Save refuses a new
+// song, or a changed title, that another song has, loudly; the third Save in a row with the same
+// taken title (children pound on Save) saves it with "(2)" and says so.
+let msTitleRefused = { key: "", n: 0 };
+const MS_TITLE_TRIES = 2;            // refusals before Save numbers the title itself
 // Saves the box (a song with mistakes can be saved, so half-done work is
 // kept; it just can't open until it's fixed). Returns what the check found.
 function saveMySong() {
-  const text = normalizeBreaks($("msText").value);
+  let text = normalizeBreaks($("msText").value);
   if (!text.trim()) { $("msStatus").textContent = T("mysongs.empty"); return null; }
   if (text !== $("msText").value) songUndo.set(text);
   const songs = readMySongsStore();
   let ms = msCurrent && songs.find(x => x.id === msCurrent);
+  const typedTitle = readMySong(text, msCurrent || "my0").title;
+  let renamed = null;
+  if (typedTitle) {
+    const others = songs.filter(x => x !== ms).map(x => readMySong(x.text, x.id).title).filter(Boolean);
+    if (nameTaken(others, typedTitle)) {
+      const tryKey = (msCurrent || "") + "|" + nameKey(typedTitle);
+      msTitleRefused = msTitleRefused.key === tryKey ? { key: tryKey, n: msTitleRefused.n + 1 } : { key: tryKey, n: 1 };
+      if (msTitleRefused.n <= MS_TITLE_TRIES) { msRefuseTitle(typedTitle); return null; }
+      renamed = uniqueName(others, typedTitle);
+      text = withTitle(text, renamed);
+      if (readMySong(text, msCurrent || "my0").title !== renamed) throw new Error(`saveMySong: renaming to "${renamed}" didn't take`);
+      songUndo.set(text);
+    }
+  }
+  msTitleRefused = { key: "", n: 0 };
   // another window changed or deleted this song since it was opened here: ask
   const title = mySongTitle(msLoaded || text, msCurrent);
   const choice = msGuard.checkBeforeSave(msCurrent ? ms || null : undefined, msLoaded, text,
@@ -28818,7 +28945,19 @@ function saveMySong() {
   renderMySongMenu();
   const r = readMySong(text, ms.id);
   showMySongCheck(r, ms.id === SONG_ID ? "mysongs.savedOpen" : "mysongs.saved");
+  $("msStatus").classList.remove("ms-refused");
+  if (renamed) { const st = $("msStatus"); st.textContent = T("mysongs.savedRenamed", { title: renamed, taken: typedTitle }) + " " + st.textContent; }
   return r;
+}
+// v0.333: Save refused for a taken title: a loud message that stays (and the Title: line selected)
+function msRefuseTitle(title) {
+  const st = $("msStatus");
+  msSay(T("mysongs.titleTaken", { title }), "warn");
+  st.classList.add("ms-refused");
+  $("msProblems").hidden = true;
+  const box = $("msText"), m = /^[ \t]*title[ \t]*:[ \t]*(.*)$/im.exec(box.value);
+  if (m) { const at = m.index + m[0].length - m[1].length; box.focus(); box.setSelectionRange(at, at + m[1].length); }
+  st.scrollIntoView({ block: "nearest" });
 }
 function newMySong() {
   if (!msOkToLeave()) return;
@@ -28856,8 +28995,6 @@ const mySongTitle = (text, id) => readMySong(text, id || "my0").title || T("myso
 // comment in a song, so each part still reads as the song it was).
 const allSongsFileText = () => readMySongsStore()
   .map(ms => FILE_LABELS.songHeading + mySongTitle(ms.text, ms.id) + "\n\n" + mySongFileText(ms.text)).join("\n");
-// The song's text with its Title: line changed
-const withTitle = (text, title) => text.replace(/^(\s*title\s*:\s*).*$/im, (m, lead) => lead + title);
 async function copyMySong() {
   const text = $("msText").value;
   if (!text.trim()) { msSay(T("mysongs.emptySave")); return; }
@@ -28880,7 +29017,7 @@ function addMySongs(texts) {
   const taken = songs.map(ms => readMySong(ms.text, ms.id).title);
   const added = [];
   for (let t of texts) {
-    t = withSongFirstLine(t);              // v0.330: a file from before the first line
+    t = withUnmarkedMinorLine(withSongFirstLine(t));     // v0.330: a file from before the first line; v0.335: an unmarked minor song, do-based
     const id = newMySongId(songs);
     let r = readMySong(t, id);
     if (r.title) {
@@ -29827,7 +29964,7 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
     const type = ((swingEl.getElementsByTagName("swing-type")[0] || {}).textContent || "eighth").trim();
     if (f > 0 && sc > 0 && type === "eighth") swingPct = Math.min(75, Math.max(50, Math.round(100 * f / (f + sc))));
   }
-  const L = [SONG_FIRST_LINE, "Title: " + title, "Key: " + keyText, "Time: " + timeLabel, ...(tempoBpm ? ["Tempo: " + tempoBpm] : []),
+  const L = [SONG_FIRST_LINE, "Title: " + title, "Key: " + keyText, ...minorHeadLines(minor), "Time: " + timeLabel, ...(tempoBpm ? ["Tempo: " + tempoBpm] : []),
     ...(swingPct > 50 ? ["Swing: " + swingHeaderText(swingPct, false)] : []), "",
     "# " + (opt.converted || T("xml.noteConverted", { file: fileName || "MusicXML", date: fileDate(), version })),
     ...(opt.notes || []).map(t => "# " + t)];
@@ -30512,7 +30649,7 @@ function songAsText() {
   const octave = SONG_DO_MIDI >= 60 && SONG_DO_MIDI <= 71 ? "" : String(Math.floor(tonic / 12) - 1);
   const key = KEY_NAMES[((tonic % 12) + 12) % 12] + octave + (minor ? " minor" : "");
   const version = (document.querySelector("h1 .ver") || {}).textContent || "";
-  const L = [SONG_FIRST_LINE, "Title: " + T("mysongs.copyTitle", { title: SONG.title }), "Key: " + key, "Time: " + METER.label,
+  const L = [SONG_FIRST_LINE, "Title: " + T("mysongs.copyTitle", { title: SONG.title }), "Key: " + key, ...minorHeadLines(minor), "Time: " + METER.label,
     ...(SONG.tempo ? ["Tempo: " + SONG.tempo] : []),
     ...(SONG.swing > 50 ? ["Swing: " + swingHeaderText(SONG.swing, !!SONG.swingDotted)] : []),
     ...(SONG.round ? ["Round: " + roundHeaderText(SONG.round)] : []),
