@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.344</title>
+<title>Melodies by Ear v0.346</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -506,6 +506,13 @@
   .n.pk.tied::before { border-color: var(--pk); }
   .n.do.tied::before { border-color: var(--gold-text); }
   #allNotes.lyrics-only .n.tied::before { display: none; }
+  /* v0.345 (Lynn, chat #66, option 2, like printed music): a note tied on from a chip on another row or staff gets a
+     short arc coming in from the left, the mirror of the one going out (tieIn) */
+  .tie-in { position: absolute; left: -15px; bottom: -7px; width: 26px; height: 7px; pointer-events: none;
+    border-bottom: 2px solid var(--teal); border-radius: 0 0 50% 50% / 0 0 100% 100%; opacity: .75; }
+  .n.pk .tie-in { border-color: var(--pk); }
+  .n.do .tie-in { border-color: var(--gold-text); }
+  #allNotes.lyrics-only .tie-in { display: none; }
   .n.dotted::after { content: "•"; font-weight: 900; font-size: .8em; margin-left: 5px; vertical-align: .1em; }
   /* octave marks: high as an apostrophe, low as an apostrophe dropped below the line */
   .oh { margin-left: 1px; }
@@ -1446,9 +1453,10 @@
      it is bold or light like its word, but never lights up (v0.127) */
   /* a held syllable's extender line: about half an em for each extra note */
   .hold { display: inline-flex; gap: 2px; margin: 0 2px; vertical-align: .05em; }
-  .hseg { display: inline-block; width: .5em; height: 0; border-bottom: 2px solid var(--muted); opacity: .7; }
+  /* v0.346 (Lynn, chat #66): the line is lighter, not the piece (its opacity made a chord name over it lighter too) */
+  .hseg { display: inline-block; width: .5em; height: 0; border-bottom: 2px solid color-mix(in srgb, var(--muted) 70%, transparent); }
   /* each segment lights as its note starts, and stays lit to the end of the syllable */
-  .hseg.on { border-bottom: 3px solid var(--teal); opacity: 1; }
+  .hseg.on { border-bottom: 3px solid var(--teal); }
   /* v0.171: chords above the lyrics (with the solfège hidden): each over the word, or the held
      syllable's line, where it starts; lines without syllable marks get a row of their chords */
   #allNotes.lyrics-chords .al-text { line-height: 2.4; }
@@ -1725,7 +1733,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.344</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.346</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -19147,7 +19155,7 @@ function withChords(items, p) {
       const on = notes.find(n => Math.abs(n.t0 - at) < 1e-6);
       if (on) { on.ch = c.tok; continue; }
       const held = notes.find(n => n.t0 < at && at < n.t0 + n.dur);
-      if (held) (held.chAfter = held.chAfter || []).push(c.tok);
+      if (held) { (held.chAfter = held.chAfter || []).push(c.tok); (held.chAfterAt = held.chAfterAt || []).push(at - held.t0); }   // v0.345: and when
     }
   }
   return items;
@@ -22285,15 +22293,25 @@ function tieReach(chip, gap) {
   chip.style.setProperty("--tie-w", r(g + TIE_IN + TIE_OUT) + "px");
   chip.style.setProperty("--tie-r", r(-(g + TIE_OUT)) + "px");
 }
-// chips laid out by the page (a row that wraps): each tied chip measured to the one after it
+// v0.345: a note tied on from a chip on another row or staff: a short arc coming in (on), or none
+function tieIn(chip, on) {
+  const had = chip.querySelector(":scope > .tie-in");
+  if (on && !had) chip.insertAdjacentHTML("beforeend", '<span class="tie-in" aria-hidden="true"></span>');
+  if (!on && had) had.remove();
+}
+// chips laid out by the page (a row that wraps): each tied chip measured to the one after it; v0.345: when that one
+// is on the next row, it gets an arc coming in
 function tieReachAll(chips) {
+  const inOn = chips.map(() => false);
   chips.forEach((c, i) => {
     if (!c.classList.contains("tied")) return;
     const n = chips[i + 1];
     if (!n || !c.offsetWidth || !n.offsetWidth) { tieReach(c, null); return; }
-    const a = c.getBoundingClientRect(), b = n.getBoundingClientRect();
-    tieReach(c, Math.abs(a.top - b.top) < 2 ? b.left - a.right : null);
+    const a = c.getBoundingClientRect(), b = n.getBoundingClientRect(), same = Math.abs(a.top - b.top) < 2;
+    tieReach(c, same ? b.left - a.right : null);
+    if (!same) inOn[i + 1] = true;
   });
+  chips.forEach((c, i) => tieIn(c, inOn[i]));
 }
 // Play along → Show → Staff (Lynn, chat #51: for checking a song's notes at a glance).
 // "Staff + chips": each note's chip under it, for learning; "Staff + words": a syllable under
@@ -22707,6 +22725,7 @@ function staffLabels(line, chips, items, mode) {
   if (mode === "chips") return chips.map(c => {
     const e = c.cloneNode(true);
     e.classList.remove("on", "s16", "dotted");     // v0.344: the tie stays (Lynn, chat #65), reaching the next copy (staffDraw)
+    e.querySelectorAll(".tie-in").forEach(x => x.remove());     // v0.345: staffDraw decides its own
     e.removeAttribute("title");
     return e;
   });
@@ -23007,6 +23026,13 @@ function staffDraw(box) {
     const x2 = B && B.sys === s ? B.hx + pieceW(L.pieces[b]) * 0.3 : Math.min(W - 2, A.hx + hw + 2 * S);
     const h = tieArc(sys[s].g, x1, x2, y, dir, S);
     ext(s, y, y + dir * h);
+    // v0.345 (Lynn, chat #66, like printed music): and a short tie coming in on the next staff, from just after its key signature
+    if (B && B.sys !== s) {
+      const pb = places[L.pieces[b].note], dirB = up[b] === false ? -1 : 1, yB = yOf(pb.p) + dirB * 0.7 * S;
+      const x2b = B.hx + pieceW(L.pieces[b]) * 0.3, x1b = Math.min(headerW(B.sys) - 0.3 * S, x2b - 1.5 * S);
+      const hb = tieArc(sys[B.sys].g, x1b, x2b, yB, dirB, S);
+      ext(B.sys, yB, yB + dirB * hb);
+    }
   }
   // v0.308: letter names in a row under each staff (with Color the notes, on a tag in the note's color); in the note's group, so they light with it
   if (lettersOn) {
@@ -23072,7 +23098,18 @@ function staffDraw(box) {
       });
       return { TL, at, rests, ts, more };
     })();
-    const numsAll = rh ? nums.concat(rh.more) : nums;
+    // v0.345 (Lynn, chat #66, to try): without the rhythm under the tab, a note carried on (tied on, or a held note's
+    // later piece) into a new bar or onto a new staff shows its fret again in parentheses; not at every tied beat
+    const again = rh ? [] : L.pieces.map((pc, k) => {
+      if (pc.rest || !k) return null;
+      const i = pc.note, pl = tab.places[i], first = L.notes[i].pieces[0] === k;
+      if (!pl || (first && !pl.tied)) return null;
+      const prevK = first ? L.notes[i - 1].pieces[L.notes[i - 1].pieces.length - 1] : k - 1;
+      if (Math.abs(pc.s) > 1e-6 && pos[prevK].sys === pos[k].sys) return null;
+      const t = "(" + pl.f + ")";
+      return { i, s: pos[k].sys, j: pl.j, t, cx: pos[k].hx + pieceW(pc) / 2, w: t.length * 6.6 + 4 };
+    });
+    const numsAll = rh ? nums.concat(rh.more) : nums.concat(again);
     for (let s = 0; s < nSys; s++) {
       const g = tabG[s], end = lineEnd(s), d = [];
       for (let j = n - 1; j >= 0; j--) {     // v0.327: string 1 first (top), so the names read top to bottom
@@ -23140,15 +23177,21 @@ function staffDraw(box) {
         const B = b === null ? null : at[b], ub = b === null ? null : numOf(b);
         const x2 = B && B.s === A.s ? B.x - (ub ? ub.w / 2 - 1 : 2) : Math.min(W - 2, A.x + 2 * S);
         if (x2 > x1 + 2) tieArc(tabG[A.s], x1, x2, yStr(pa.j) + 4, 1, TAB_TIE_SPACE);
+        if (B && B.s !== A.s) {     // v0.345: coming in on the next staff
+          const x2b = B.x - (ub ? ub.w / 2 - 1 : 2), x1b = Math.max(TAB_NAME_W + 2, x2b - 2 * S);
+          if (x2b > x1b + 2) tieArc(tabG[B.s], x1b, x2b, yStr(pa.j) + 4, 1, TAB_TIE_SPACE);
+        }
       }
     }
   }
+  // v0.345: a copy tied on from a copy on the staff before gets an arc coming in
+  const tieInAt = labels.map((e, i) => !!e && i > 0 && !!labels[i - 1] && labels[i - 1].classList.contains("tied") && !!labAt[i] && !!labAt[i - 1] && labAt[i].sys !== labAt[i - 1].sys);
   // the staffs one under another: chord names, the staff, the labels
   let top = 0;
   const sysTop = [];
   for (let s = 0; s < nSys; s++) {
     const hasCh = chordAt.some(c => c.sys === s), hasLab = labAt.some(l => l && l.sys === s);
-    const hasTie = labels.some((e, i) => e && labAt[i] && labAt[i].sys === s && e.classList.contains("tied"));   // v0.344
+    const hasTie = labels.some((e, i) => e && labAt[i] && labAt[i].sys === s && (e.classList.contains("tied") || tieInAt[i]));   // v0.344, v0.345
     const staffTop = top + (hasCh ? chH + 3 : 0) - sys[s].min + 2;
     const tabTop = tab && !tabOnly ? staffTop + sys[s].max + (s === 0 && tabNotes.length ? 6 + 12 * tabNotes.length : 10) : null;     // v0.326: the tab under the staff
     const labTop = tabTop !== null ? tabTop + Math.max(tabH, tabLow[s]) + 9 : staffTop + sys[s].max + 4;   // v0.336: under the rhythm
@@ -23167,6 +23210,7 @@ function staffDraw(box) {
     const at = labAt[i], nx = labAt[i + 1];
     tieReach(e, at && nx && nx.sys === at.sys && labels[i + 1] ? nx.x - (at.x + lw[i]) : null);
   });
+  labels.forEach((e, i) => { if (e) tieIn(e, tieInAt[i]); });     // v0.345
   // the hyphens: halfway to the next syllable on the same staff, else just after the syllable
   labels.forEach((e, i) => {
     const at = labAt[i];
@@ -23623,13 +23667,13 @@ function alongLyricFor(set, p, sg = SONG) {
 // rest); a line without syllable marks gets a row of its chords above the words.
 // Chord names come from chordNow and carry data-ch, so refreshChords relabels them.
 const lyricChordName = tok => `<span class="lcn" data-ch="${esc(tok)}">${chordNow(tok)}</span>`;
-function placeLyricChords(line, textEl, chips) {
-  const tokensOf = c => {
-    const w = c.closest(".chw"), g = c.closest(".ngrp");
-    const start = w ? [w.querySelector(":scope > .chd").dataset.ch] : [];
-    const later = g ? [...g.querySelectorAll(".chs .chd")].map(e => e.dataset.ch) : [];
-    return start.concat(later);
-  };
+// v0.345 (Lynn, chat #66): in plain words (not bubbles), a chord that starts while a syllable is held, with no
+// piece of its line to sit on (a tied-on note's, or during one long note), gets room of its own after the word
+// (lyricChordRoom), so it doesn't look as if it changed with the word. items: the line's items (their lengths).
+function placeLyricChords(line, textEl, chips, items) {
+  const startOf = c => { const w = c.closest(".chw"); return w ? [w.querySelector(":scope > .chd").dataset.ch] : []; };
+  const laterOf = c => { const g = c.closest(".ngrp"); return g ? [...g.querySelectorAll(".chs .chd")].map(e => e.dataset.ch) : []; };
+  const tokensOf = c => startOf(c).concat(laterOf(c));
   const all = chips.map(tokensOf);
   if (!all.some(t => t.length)) return;
   if (!chips.some(c => c._syl)) {   // whole-line lyrics: a row of the line's chords
@@ -23642,6 +23686,26 @@ function placeLyricChords(line, textEl, chips) {
   const holds = document.documentElement.dataset.holds !== "off";
   const spot = c => (holds && (c._hold || c._holdAt)) || c._syl;     // v0.344: _holdAt
   const at = new Map();
+  // v0.345: the room's chords, by syllable: [{ tok, t (eighths from the syllable's start) }]
+  const plain = !textEl.querySelector(".lb-row"), notes = items.filter(x => !x.bar);
+  if (notes.length !== chips.length) throw new Error("placeLyricChords: the notes and the chips disagree");
+  const t0 = []; { let a = 0; notes.forEach(n => { t0.push(a); a += n.dur; }); }
+  const room = new Map(), firstOf = new Map();
+  chips.forEach((c, i) => { if (c._syl && !firstOf.has(c._syl)) firstOf.set(c._syl, i); });
+  if (plain) chips.forEach((c, i) => {
+    if (!c._syl) return;
+    const f = firstOf.get(c._syl), own = i === f || !c._hold;     // its chords would sit on the syllable itself
+    if (!own) return;
+    const toRoom = [];
+    if (i !== f) startOf(c).forEach(tok => toRoom.push({ tok, t: t0[i] - t0[f] }));
+    const later = laterOf(c), when = notes[i].chAfterAt || [];
+    if (later.length !== (notes[i].chAfter || []).length) throw new Error("placeLyricChords: a held note's chords disagree");
+    later.forEach((tok, j) => toRoom.push({ tok, t: t0[i] - t0[f] + when[j] }));
+    if (!toRoom.length) return;
+    if (!room.has(c._syl)) room.set(c._syl, []);
+    room.get(c._syl).push(...toRoom);
+    all[i] = i === f ? startOf(c) : [];      // what's left sits on the syllable
+  });
   chips.forEach((c, i) => {
     if (!all[i].length) return;
     // a rest (no syllable): the next sung note's syllable, or the last one before it
@@ -23655,6 +23719,48 @@ function placeLyricChords(line, textEl, chips) {
     el.classList.add("lch-at");
     el.insertAdjacentHTML("afterbegin", `<span class="lch" aria-hidden="true">${toks.map(lyricChordName).join(" ")}</span>`);
   }
+  // v0.346 (Lynn, chat #66: they sank below the others, more on the iPhone's font): a chord over a held line's piece is
+  // level with the chords over the words, measured against its syllable (the font's height above the baseline varies)
+  for (const ch of textEl.querySelectorAll(".hseg > .lch")) {
+    const hold = ch.closest(".hold"), syl = hold && hold.previousElementSibling;
+    if (!syl || !syl.classList.contains("syl")) throw new Error("placeLyricChords: a held line without its syllable");
+    const sr = syl.getBoundingClientRect(), hr = hold.getBoundingClientRect();
+    if (!sr.height || Math.abs(sr.bottom - hr.bottom) > sr.height) continue;     // hidden, or the line went on to the next row
+    const have = ch.getBoundingClientRect().bottom, want = sr.top - 2;
+    ch.style.bottom = `calc(1.05em + ${Math.round((have - want) * 10) / 10}px)`;
+  }
+  for (const [syl, list] of room) {
+    const f = firstOf.get(syl);
+    let e = f; while (e + 1 < chips.length && chips[e + 1]._syl === syl) e++;
+    lyricChordRoom(syl, list.sort((a, b) => a.t - b.t), t0[e] - t0[f] + notes[e].dur);
+  }
+}
+// v0.345 (Lynn, chat #66): the room after a held syllable for the chords that come while it's held: just enough for
+// each chord name, a little more when the chord lasts longer than a beat before the next one (or the syllable's end);
+// not in proportion to time. It goes after the syllable's held line, punctuation and hyphen, and doesn't break from the word.
+const CHORD_ROOM_GAP = 6, CHORD_ROOM_MORE = 22;    // px between chord names; more when a chord lasts longer than a beat
+function lyricChordRoom(syl, list, total) {
+  const beat = METER.beatLen;
+  if (!list.length || !(total > 0)) throw new Error("lyricChordRoom: nothing to place");
+  let ref = syl;
+  for (const cls of ["hold", "sylp"]) { const nx = ref.nextElementSibling; if (nx && nx.classList.contains(cls) && ref.nextSibling === nx) ref = nx; }
+  const nt = ref.nextSibling;
+  if (nt && nt.nodeType === 3 && nt.data.startsWith("-")) { nt.splitText(1); ref = nt; }
+  const box = document.createElement("span");
+  box.className = "lch-room lch-at";
+  box.textContent = "\u2060";        // a word joiner: the room has the line's height and never starts a new row
+  ref.after(box);
+  // the syllable's own chord may be wider than the word: the room starts after both
+  const own = syl.querySelector(":scope > .lch"), sw = syl.getBoundingClientRect().width;
+  const gapAfter = (t, next) => next - t > beat + 1e-6 ? CHORD_ROOM_MORE : CHORD_ROOM_GAP;
+  let x = Math.max(0, (own ? own.getBoundingClientRect().width : 0) - sw) + gapAfter(0, list[0].t) - 2;
+  list.forEach((c, k) => {
+    box.insertAdjacentHTML("beforeend", `<span class="lch" aria-hidden="true">${lyricChordName(c.tok)}</span>`);
+    const el = box.lastElementChild;
+    el.style.left = x + "px";
+    x += el.getBoundingClientRect().width + gapAfter(c.t, k + 1 < list.length ? list[k + 1].t : total);
+  });
+  box.style.paddingRight = Math.round(x) + "px";
 }
 // Fills in the lyrics under every Play along line, in place (the lines
 // themselves stay, so highlighting keeps working if this runs while playing).
@@ -23695,7 +23801,7 @@ function renderAlongLyrics() {
     line._stfText = lyric.text;
     if (marked) line._stfWords = Array.isArray(syl) ? syl : parseSyl(syl);
     line.classList.toggle("lb-on", marked && bubbles);
-    if (chordsAbove) placeLyricChords(line, textEl, chips);
+    if (chordsAbove) placeLyricChords(line, textEl, chips, alongItemsOf(SEQ[i]));
     const mean = box.querySelector(".al-mean");
     mean.textContent = lyric.meaning || "";
     mean.hidden = !(withMeaning && lyric.meaning);
