@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.337</title>
+<title>Melodies by Ear v0.339</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1678,6 +1678,10 @@
   .stf-svg .stf-lt { font: 700 11px system-ui, -apple-system, sans-serif; }
   .stf-svg .tab-lines { opacity: .6; }     /* v0.326: tablature */
   .stf-svg .tab-num { font: 700 11px system-ui, -apple-system, sans-serif; }
+  /* v0.339 (Lynn, chat #65, of mock-ups: v0.337's teal was too subtle, v0.338's box and thick stems too much):
+     the playing fret teal and a little bolder (option 2), its stem, flag, dot or rest teal and medium (option C) */
+  .stf-svg .stf-on > .tab-num { stroke: var(--teal); stroke-width: 0.5px; }
+  .stf-svg .tab-rh.stf-on > * { stroke: var(--teal); stroke-width: 0.9px; }
   .stf-svg .tab-name { font: 600 9px system-ui, -apple-system, sans-serif; opacity: .65; }
   .stf-svg .tab-oct { font: italic 600 10px system-ui, -apple-system, sans-serif; opacity: .85; }
   .stf-svg .stf-lt-tag { fill: var(--c); stroke: var(--ce); stroke-width: 0.8px; }
@@ -1717,7 +1721,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.337</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.339</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -20414,7 +20418,7 @@ function drawVisuals() {
       // keep future events, and the current one until it's done showing
       if (v.start > now || v === lit) keep.push(v);
     }
-    if (lit) visMark(lit.el, lit.cls, true);
+    if (lit) visMark(lit.el, lit.cls, true, (now - lit.start) / Math.max(1e-6, lit.end - lit.start));     // v0.339: how far through
     if (group === "line" && lit && lit.el !== lastLineEl) { lastLineEl = lit.el; onLineChange(lit.el); }
   }
   visuals = keep;
@@ -22430,9 +22434,12 @@ function unwatchShown(el) { shownWatcher().unobserve(el); shownWatcher.fns.delet
 // v0.287: one place that lights or unlights something that playback lights (drawVisuals), and
 // whatever lights with it (el._stf): a chip's staff note and the label under it; (v0.299) a held
 // syllable's later bubble pieces
-function visMark(el, cls, on) {
+// frac (v0.339): how far through its note the sound is (0 to 1); a staff's or tab's piece with a span (_litFrom,
+// _litTo, from staffDraw's litSpans) lights only in it. Without frac, everything lights (as before).
+function visMark(el, cls, on, frac) {
   el.classList.toggle(cls, on);
-  if (cls === "on" && el._stf) for (const e of el._stf) e.classList.toggle(e._litCls || "on", on);
+  if (cls === "on" && el._stf) for (const e of el._stf)
+    e.classList.toggle(e._litCls || "on", on && (frac === undefined || e._litFrom === undefined || (frac >= e._litFrom && frac < e._litTo)));
 }
 
 // ---------- Notes (v0.295, Lynn, chat #52) ----------
@@ -22872,6 +22879,21 @@ function staffDraw(box) {
     tx.textContent = "3";
     ex(a.s, y - 10, y + 2);
   };
+  // v0.339 (Lynn, chat #65): a long note's tied pieces light each in its own moment, not all with the first. Each
+  // piece's group gets the part of its note's time it has (_litFrom, _litTo, fractions; the first from -Infinity,
+  // the last to Infinity); visMark lights it only then. A note of one piece lights whole, as before.
+  const litSpans = (LL, groups) => {
+    for (const nt of LL.notes) {
+      if (nt.pieces.length < 2) continue;
+      const tot = nt.pieces.reduce((a, k) => a + LL.pieces[k].d, 0);
+      let a = 0;
+      nt.pieces.forEach((k, j) => {
+        const g = groups[k];
+        if (g) { g._litFrom = j === 0 ? -Infinity : a / tot; g._litTo = j === nt.pieces.length - 1 ? Infinity : (a + LL.pieces[k].d) / tot; }
+        a += LL.pieces[k].d;
+      });
+    }
+  };
   // a tie's arc from x1 to x2 at y, bowing toward dir (1 down, -1 up); → how far it bows
   const tieArc = (parent, x1, x2, y, dir, sp) => {
     const mid = (x1 + x2) / 2, h = Math.min(1.1 * sp, 0.25 * sp + (x2 - x1) * 0.08);
@@ -22898,10 +22920,10 @@ function staffDraw(box) {
   }
   for (const b of bars) rect(b.sys, sys[b.sys].g, b.x, 0, 1.1, 4 * S);
   // notes and rests; each note's pieces in groups that light with its chip
-  const stem = L.pieces.map(() => null);
+  const stem = L.pieces.map(() => null), pieceGs = L.pieces.map(() => null);
   const stemLen = pc => 3.5 * S + Math.max(0, pc.beams - 1) * 0.75 * S;
   L.pieces.forEach((pc, k) => {
-    const P = pos[k], s = P.sys, g = add(sys[s].g, "g", {});
+    const P = pos[k], s = P.sys, g = pieceGs[k] = add(sys[s].g, "g", {});
     g._litCls = "stf-on"; lit[pc.note].push(g);
     if ((colorsOn || lettersOn) && !pc.rest) { const c = pcOf(pc.note); g.setAttribute("style", `--c:var(--nc${c});--ce:var(--nce${c});--ct:var(--nct${c})`); }
     if (pc.rest) {
@@ -22942,6 +22964,7 @@ function staffDraw(box) {
   }
   stem.forEach((t, k) => { if (!t || beamed.has(k)) return; drawStemX(t, ext); if (L.pieces[k].beams > 0) flagX(t, L.pieces[k].beams, S, ext); });
   for (const t of L.triplets) tripletX(t, stem, S, ext, s => sys[s].g);
+  litSpans(L, pieceGs);     // v0.339
   // ties: on the side away from the stems; to the end of the staff when the next note is on the next one
   for (const [a, b] of L.ties) {
     const A = pos[a], pa = places[L.pieces[a].note];
@@ -23048,7 +23071,8 @@ function staffDraw(box) {
         for (const dg of t) { glyphX(ex, ts.sp, 0, tabG[0], "timeSig" + dg, tx, tabH * f).setAttribute("class", "tab-ts"); tx += glyphWidth("timeSig" + dg, ts.sp); }
       });
       const numOf = q => { const pc = TL.pieces[q], u = nums[pc.note]; return u && TL.notes[pc.note].pieces[0] === q ? u : rh.more[q]; };
-      const pieceG = (q, s) => { const g = add(tabG[s], "g", { class: "tab-rh" }); g._litCls = "stf-on"; lit[TL.pieces[q].note].push(g); return g; };
+      const tabGs = TL.pieces.map(() => null);
+      const pieceG = (q, s) => { const g = tabGs[q] = add(tabG[s], "g", { class: "tab-rh" }); g._litCls = "stf-on"; lit[TL.pieces[q].note].push(g); return g; };
       const st = TL.pieces.map((pc, q) => {
         if (pc.rest) return null;
         const A = at[q], u = numOf(q);
@@ -23067,12 +23091,14 @@ function staffDraw(box) {
         else if (pc.dot) add(t.g, "circle", { cx: r1(beamedT.has(q) ? t.x + 4 : t.x - 3.5), cy: r1(yBot - 6.5), r: 1.4, class: "tab-dot" });
       });
       for (const t of TL.triplets) tripletX(t, st, sp, ex, s => tabG[s]);
+      // (rests are drawn below; their groups get their spans after them)
       rests.forEach(u => {
         if (!u) return;
         const g = pieceG(u.q, u.s), pc = TL.pieces[u.q];
         glyphX(ex, sp, u.s, g, u.nm, u.x, u.y);
         if (pc.dot) add(g, "circle", { cx: r1(u.x + u.w + 0.5 * sp), cy: r1(u.top + (u.bot - u.top) * 0.35), r: r1(0.2 * sp) });
       });
+      litSpans(TL, tabGs);     // v0.339
       // a tie: an arc from the fret (or the stem) to the next piece, under its string; to the end of the line when that piece is on the next one
       for (const [a, b] of TL.ties) {
         const pa = tab.places[TL.pieces[a].note];
