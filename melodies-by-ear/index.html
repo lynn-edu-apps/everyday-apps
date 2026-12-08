@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.339</title>
+<title>Melodies by Ear v0.343</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1682,6 +1682,8 @@
      the playing fret teal and a little bolder (option 2), its stem, flag, dot or rest teal and medium (option C) */
   .stf-svg .stf-on > .tab-num { stroke: var(--teal); stroke-width: 0.5px; }
   .stf-svg .tab-rh.stf-on > * { stroke: var(--teal); stroke-width: 0.9px; }
+  /* v0.343 (Lynn, chat #65): without the rhythm's stems to light too, the playing fret is bigger and bolder (option 3) */
+  .stf-svg .stf-on > .tab-num.tab-nostem { stroke-width: 0.6px; font-size: 13px; }
   .stf-svg .tab-name { font: 600 9px system-ui, -apple-system, sans-serif; opacity: .65; }
   .stf-svg .tab-oct { font: italic 600 10px system-ui, -apple-system, sans-serif; opacity: .85; }
   .stf-svg .stf-lt-tag { fill: var(--c); stroke: var(--ce); stroke-width: 0.8px; }
@@ -1721,7 +1723,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.339</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.343</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -23060,7 +23062,7 @@ function staffDraw(box) {
       if (!u) return;
       const g = add(tabG[u.s], "g", {});
       g._litCls = "stf-on"; lit[u.i].push(g);
-      add(g, "text", { x: r1(u.cx), y: r1(yStr(u.j) + 4), "text-anchor": "middle", class: "tab-num" }).textContent = u.t;
+      add(g, "text", { x: r1(u.cx), y: r1(yStr(u.j) + 4), "text-anchor": "middle", class: tabRh ? "tab-num" : "tab-num tab-nostem" }).textContent = u.t;   // v0.343
     });
     if (rh) {      // v0.336: stems down from each number (from under the tab for a piece without one), beams, flags, the 3s, rests, ties
       const { TL, at, rests, ts } = rh, sp = TAB_RH_SPACE, yBot = tabH + TAB_STEM_BELOW;
@@ -27903,12 +27905,36 @@ $("pauseBtn").addEventListener("click", () => {
 //   Space: Pause / Resume (Play along), Pause / go on (Listen).  Esc: Stop.
 //   Listen, while playing: ← the song before (as ⏮), → the next song, M Mark to check.
 // (Before this, Space pressed whichever button was clicked last, so it replayed a line instead of pausing.)
+// v0.343 (Lynn, chat #65: she pressed Space to start a song, to save scrolling up, and it flipped the switch she had
+// clicked last): when nothing plays and Play along's list shows, Space starts it, as its Play button. Not in a box
+// where you type or a menu, and not when the focus came by the Tab key (the ring shows, and Space acts on the control
+// there); after a mouse click or a tap, Space plays.
+function spaceStartsAlong(e) {
+  if (e.key !== " " || playing || wholeRun || wholePaused !== null || listenPlaying()) return false;
+  const t = e.target;
+  if (keyTargetOwns(t) || (t && t !== document.body && focusFromKeys)) return false;
+  return onScreen($("allBtn")) && !$("allBtn").disabled;
+}
+// Does the focused control keep the key? A box where you type, a menu or a slider always; a switch or a choice
+// (checkbox, radio) only when the focus came by the Tab key (v0.343: after a click, the keys are the player's).
+function keyTargetOwns(t) {
+  if (!t || t === document.body || !t.closest) return false;
+  if (t.closest("textarea, select, [contenteditable]:not([contenteditable='false'])")) return true;
+  if (t.tagName !== "INPUT") return false;
+  return !/^(checkbox|radio)$/.test(t.type) || focusFromKeys;
+}
+// how the focus last moved: by the Tab key (the ring shows) or by a click or tap. (":focus-visible" can't tell at a
+// keydown: the key press itself turns the ring on.)
+let focusFromKeys = false;
+document.addEventListener("keydown", e => { if (e.key === "Tab") focusFromKeys = true; }, true);
+document.addEventListener("pointerdown", () => { focusFromKeys = false; }, true);
 const onScreen = el => el.getClientRects().length > 0;     // (laid out: not hidden, not in a closed panel or another screen)
 function keyAction(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return null;
-  const t = e.target;
-  if (t && t.closest && t.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return null;
   if (!$("infoModal").hidden || !$("moreSheet").hidden) return null;
+  if (spaceStartsAlong(e)) return () => $("allBtn").click();     // v0.343
+  const t = e.target;
+  if (keyTargetOwns(t)) return null;     // v0.343 (was: any input, box or menu)
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (listenPlaying())
     return { " ": () => stopAll(), Escape: () => stopAll(), ArrowLeft: listenPrev, ArrowRight: listenNextSong, m: listenMark }[k] || null;
