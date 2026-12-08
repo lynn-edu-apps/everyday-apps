@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.343</title>
+<title>Melodies by Ear v0.344</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -497,9 +497,10 @@
   .n.pk.s16::after { border-color: var(--pk); }
   .n.do.s16::after { border-color: var(--gold-text); }
   /* the dot of a dotted note: bigger, and a little apart from the octave mark */
-  /* a tie: a small arc from the bottom of a chip toward the next one */
+  /* a tie: a small arc from the bottom of a chip to the next one. v0.344 (Lynn, chat #65): in every view with chips,
+     its reach measured to the next chip (tieReach sets --tie-w and --tie-r; the defaults fit two chips side by side) */
   .n.tied::before {
-    content: ""; position: absolute; right: -15px; bottom: -7px; width: 26px; height: 7px;
+    content: ""; position: absolute; right: var(--tie-r, -15px); bottom: -7px; width: var(--tie-w, 26px); height: 7px;
     border-bottom: 2px solid var(--teal); border-radius: 0 0 50% 50% / 0 0 100% 100%; opacity: .75;
   }
   .n.pk.tied::before { border-color: var(--pk); }
@@ -1104,7 +1105,8 @@
   /* v0.207: high enough to clear a triplet's "3" */
   .rn-on .chd { top: calc(-1em - 56px); }
   .rn-on .chs .chd { top: calc(-1em - 57.5px); }
-  .rn-on .n.tied::before { display: none; }
+  /* v0.344: the tie arcs show with the rhythm notes too, so the words keep clear of them */
+  html:root #allNotes .all-line.rn-on:has(.n.tied:not(.stf-lab)) .al-lyric { margin-top: calc(10px - var(--rn-room)); }
   html:root .rn-on .bar::after { top: -40px; }   /* v0.208: up through the notes, whatever the Bar lines setting (v0.210: html:root, to win over the bold rule's top) */
   svg.rn-svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; color: var(--ink); fill: currentColor; }
   .trip::after {
@@ -1723,7 +1725,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.343</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.344</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -3307,7 +3309,7 @@ const STRINGS = {
     "playingFrom": "Playing from {phrase}.",
     "resume": "Resume",
     "resumeAtBar": "Resume at bar {bar}",
-    "keys": "Keys on a computer, while the song plays: Space pauses and resumes; Esc stops."
+    "keys": "Keys on a computer: Space plays the song; while it plays, Space pauses and resumes, and Esc stops."
   },
   lyrics: {
     "allFile": "{song}-all-lyric-sets-{date}.txt",
@@ -21313,7 +21315,8 @@ function bcSpot(chip, words) {
   if (words) {
     if (!seen(chip._syl)) return null;
     const holds = document.documentElement.dataset.holds !== "off";
-    return holds && seen(chip._hold) ? chip._hold : chip._syl;
+    const h = chip._hold || chip._holdAt;     // v0.344: a tied-on note in Words only has no piece: the one before it
+    return holds && seen(h) ? h : chip._syl;
   }
   return seen(chip) ? chip : seen(chip._stfLab) ? chip._stfLab : null;   // v0.287: under the staff, its label
 }
@@ -22184,7 +22187,12 @@ function rhythmDraw(box) {
   // the notes' look on, since rn-on makes bar lines wider
   const bubbles = box.classList.contains("lb-on");
   if (bubbles && !box.offsetWidth) { box.dataset.drawDirty = "1"; return; }     // fitted when it shows
-  if (!data || rhythmLookOf(box) !== "notes") { if (bubbles) fitBubbles(box); return; }     // v0.295: each place's own
+  if (!data || rhythmLookOf(box) !== "notes") {     // v0.295: each place's own
+    if (bubbles) fitBubbles(box);
+    else if (box.offsetWidth) tieReachAll(chips);     // v0.344
+    else if (chips.some(c => c.classList.contains("tied"))) box.dataset.drawDirty = "1";   // measured when it shows
+    return;
+  }
   if (!box.offsetWidth || !chips.length || !chips[0].offsetWidth) { box.dataset.drawDirty = "1"; return; }   // drawn when it shows
   const L = rhythmLayout(data.items, data.meter);
   if (L.notes.length !== chips.length) { reportError(T("err.rhythmChips", { notes: L.notes.length, chips: chips.length })); return; }
@@ -22192,6 +22200,7 @@ function rhythmDraw(box) {
   const pw = p => 15 + (!p.rest && p.base >= 8 ? 5 : 0) + (p.dot ? 6 : 0);     // v0.299: a whole note is wider
   L.notes.forEach((n, i) => { const w = n.pieces.reduce((a, k) => a + pw(L.pieces[k]), 0); if (n.pieces.length > 1) chips[i].style.minWidth = w + "px"; });
   if (bubbles) fitBubbles(box);
+  else tieReachAll(chips);     // v0.344: the ties under the chips too
   const r0 = box.getBoundingClientRect();
   const P = L.pieces.map(() => null);
   L.notes.forEach((n, i) => {
@@ -22264,6 +22273,28 @@ if (document.fonts) document.fonts.ready.then(rhythmRedrawAll);
 // ---------- The staff (v0.287) ----------
 // A Play along line's own chips (the staff's copies under it are .stf-lab)
 const LINE_CHIPS = ".n:not(.stf-lab)";
+// v0.344 (Lynn, chat #65: "it is confusing not to see the tie on the chips"): a tied chip's arc reaches the next
+// chip, in every view with chips (the chips, the rhythm notes over them, the copies under a staff or tab).
+// gap: px from this chip's right edge to the next chip's left edge, on the same row; null: the next chip is on
+// another row (or there is none), so the arc is the short one out to the right (as before v0.344).
+const TIE_IN = 11, TIE_OUT = 12, TIE_ROOM = 6;   // px the arc starts inside its chip, reaches into the next; room under a row with ties
+function tieReach(chip, gap) {
+  if (gap === null) { chip.style.removeProperty("--tie-w"); chip.style.removeProperty("--tie-r"); return; }
+  if (!Number.isFinite(gap)) throw new Error("tieReach: no gap (" + gap + ")");
+  const g = Math.max(0, gap), r = v => Math.round(v * 10) / 10;
+  chip.style.setProperty("--tie-w", r(g + TIE_IN + TIE_OUT) + "px");
+  chip.style.setProperty("--tie-r", r(-(g + TIE_OUT)) + "px");
+}
+// chips laid out by the page (a row that wraps): each tied chip measured to the one after it
+function tieReachAll(chips) {
+  chips.forEach((c, i) => {
+    if (!c.classList.contains("tied")) return;
+    const n = chips[i + 1];
+    if (!n || !c.offsetWidth || !n.offsetWidth) { tieReach(c, null); return; }
+    const a = c.getBoundingClientRect(), b = n.getBoundingClientRect();
+    tieReach(c, Math.abs(a.top - b.top) < 2 ? b.left - a.right : null);
+  });
+}
 // Play along → Show → Staff (Lynn, chat #51: for checking a song's notes at a glance).
 // "Staff + chips": each note's chip under it, for learning; "Staff + words": a syllable under
 // each note, like a lead sheet (a line whose words have no syllable marks shows them whole,
@@ -22675,7 +22706,7 @@ function staffLabels(line, chips, items, mode) {
   const notes = items.filter(x => !x.bar);
   if (mode === "chips") return chips.map(c => {
     const e = c.cloneNode(true);
-    e.classList.remove("on", "s16", "tied", "dotted");
+    e.classList.remove("on", "s16", "dotted");     // v0.344: the tie stays (Lynn, chat #65), reaching the next copy (staffDraw)
     e.removeAttribute("title");
     return e;
   });
@@ -23117,18 +23148,25 @@ function staffDraw(box) {
   const sysTop = [];
   for (let s = 0; s < nSys; s++) {
     const hasCh = chordAt.some(c => c.sys === s), hasLab = labAt.some(l => l && l.sys === s);
+    const hasTie = labels.some((e, i) => e && labAt[i] && labAt[i].sys === s && e.classList.contains("tied"));   // v0.344
     const staffTop = top + (hasCh ? chH + 3 : 0) - sys[s].min + 2;
     const tabTop = tab && !tabOnly ? staffTop + sys[s].max + (s === 0 && tabNotes.length ? 6 + 12 * tabNotes.length : 10) : null;     // v0.326: the tab under the staff
     const labTop = tabTop !== null ? tabTop + Math.max(tabH, tabLow[s]) + 9 : staffTop + sys[s].max + 4;   // v0.336: under the rhythm
     sysTop.push({ staffTop, chTop: staffTop + sys[s].min - chH - 3, labTop });
     sys[s].g.setAttribute("transform", `translate(0 ${r1(staffTop)})`);
     if (tabTop !== null) tabG[s].setAttribute("transform", `translate(0 ${r1(tabTop)})`);
-    top = labTop + (hasLab ? labH : 0) + 8;
+    top = labTop + (hasLab ? labH : 0) + (hasTie ? TIE_ROOM : 0) + 8;
   }
   svg.setAttribute("width", W); svg.setAttribute("height", r1(top));
   box.insertBefore(svg, box.firstChild);
   box.style.height = r1(top) + "px";
   labels.forEach((e, i) => { const at = labAt[i]; if (!e || !at) return; e.style.left = r1(at.x) + "px"; e.style.top = r1(sysTop[at.sys].labTop) + "px"; e.classList.add("stf-placed"); });
+  // v0.344: a tied copy's arc reaches the next note's copy on the same staff (spaced by the music), else a short one
+  labels.forEach((e, i) => {
+    if (!e || !e.classList.contains("tied")) return;
+    const at = labAt[i], nx = labAt[i + 1];
+    tieReach(e, at && nx && nx.sys === at.sys && labels[i + 1] ? nx.x - (at.x + lw[i]) : null);
+  });
   // the hyphens: halfway to the next syllable on the same staff, else just after the syllable
   labels.forEach((e, i) => {
     const at = labAt[i];
@@ -23492,19 +23530,28 @@ function fitBubbles(box) {
 // A line's words as syllable spans, linked to the chips of its notes so each
 // lights with its note. Returns false (and leaves the line alone) if the
 // syllables don't fit the notes. With bubbles (v0.208), the spans are bubbles.
-function fillSyllables(textEl, chips, marked, items, bubbles) {
+// sungOnly (v0.344, Lynn, chat #65: Words only): a held syllable's line has a piece only for each note sung
+// again (a new pitch, or the same one struck again), none for a note tied on, so a syllable held by a tie alone
+// has no line; a tied-on note's _hold is null, and _holdAt is the piece before it (or null), for placing things.
+function fillSyllables(textEl, chips, marked, items, bubbles, sungOnly = false) {
   const syls = Array.isArray(marked) ? marked : parseSyl(marked);     // (v0.237: or syllables already read, as partSyllables gives)
   const notes = items.filter(x => !x.bar);
   // the places, among the notes and their chips, of the sung ones (rests take no syllable)
   const sung = notes.map((n, i) => n.rest ? -1 : i).filter(i => i >= 0);
   if (!syls || sylNotes(syls) !== sung.length || chips.length !== notes.length) return false;
   const db = downbeats(items);
+  // v0.344: a note tied on from the one before (one sound, held)
+  const tiedOn = i => i > 0 && !!notes[i - 1].tie && !notes[i - 1].rest;
+  if (bubbles && sungOnly) throw new Error("fillSyllables: sungOnly is for plain words, not bubbles");
+  // how many pieces each syllable's line has
+  const pieceCount = [];
+  { let q = 0; for (const x of syls) { let c = 0; for (let r = 1; r < x.notes; r++) if (!sungOnly || !tiedOn(sung[q + r])) c++; pieceCount.push(c); q += x.notes; } }
   let html = "", j = 0;
   if (bubbles) html = `<span class="lb-row">${bubblesHTML(syls, items, db)}</span>`;
   else syls.forEach((x, k) => {
     const first = notes[sung[j]];
     const cls = "syl" + (db[sung[j]] ? " db" : "") + (first.pk ? " pkl" : "");
-    const hold = x.notes > 1 ? `<span class="hold" aria-hidden="true">${Array.from({ length: x.notes - 1 }, (_, r) => `<span class="hseg" data-g="hold${r + 1}"></span>`).join("")}</span>` : "";
+    const hold = pieceCount[k] ? `<span class="hold" aria-hidden="true">${Array.from({ length: pieceCount[k] }, (_, r) => `<span class="hseg" data-g="hold${r + 1}"></span>`).join("")}</span>` : "";
     // a held syllable's line goes between the word and its punctuation ("come───,");
     // the punctuation is bold or light like its word but never lights (Lynn, v0.127:
     // a lit comma after the line looked odd)
@@ -23526,7 +23573,16 @@ function fillSyllables(textEl, chips, marked, items, bubbles) {
       segs = [spans[k], ...pieces].flatMap(e => [...e.querySelectorAll(".lb-s")]).slice(1);
     }
     else if (spans[k].nextElementSibling && spans[k].nextElementSibling.classList.contains("hold")) segs = [...spans[k].nextElementSibling.querySelectorAll(".hseg")];
-    for (let r = 0; r < x.notes; r++) { const c = chips[sung[j]]; c._syl = spans[k]; c._hold = r ? segs[r - 1] || null : null; j++; }
+    if (!bubbles && segs.length !== pieceCount[k]) throw new Error(`fillSyllables: ${segs.length} pieces of the held line for ${pieceCount[k]}`);
+    let p = 0, last = null;
+    for (let r = 0; r < x.notes; r++) {
+      const c = chips[sung[j]];
+      c._syl = spans[k]; c._holdAt = null;
+      if (!r) c._hold = null;
+      else if (sungOnly && tiedOn(sung[j])) { c._hold = null; c._holdAt = last; }   // v0.344: no piece of its own
+      else { c._hold = segs[p++] || null; last = c._hold; }
+      j++;
+    }
   });
   return true;
 }
@@ -23584,7 +23640,7 @@ function placeLyricChords(line, textEl, chips) {
     return;
   }
   const holds = document.documentElement.dataset.holds !== "off";
-  const spot = c => (holds && c._hold) || c._syl;
+  const spot = c => (holds && (c._hold || c._holdAt)) || c._syl;     // v0.344: _holdAt
   const at = new Map();
   chips.forEach((c, i) => {
     if (!all[i].length) return;
@@ -23614,6 +23670,8 @@ function renderAlongLyrics() {
   const chordsAbove = show && !notesShown && hasChords && $("alongChords").checked && !staffOn;
   $("alongBubblesRow").hidden = !(show && !notesShown) || staffOn || view === "bubbleNotes";   // v0.208: only in the lyrics view
   const bubbles = show && !notesShown && ($("alongBubbles").checked || view === "bubbleNotes") && !staffOn;
+  // v0.344 (Lynn, chat #65): Words only, plain words: a held line only for notes sung again, not for a tie
+  const wordsAlone = show && !notesShown && !bubbles;
   const set = show ? lyricSets()[0] : null;
   const withMeaning = $("showMeaning").checked;
   const lines = [...$("allNotes").querySelectorAll(".all-line")];
@@ -23627,12 +23685,12 @@ function renderAlongLyrics() {
     if (!lyric) return;
     const textEl = box.querySelector(".al-text");
     const chips = [...line.querySelectorAll(LINE_CHIPS)];
-    chips.forEach(c => { c._syl = null; c._hold = null; });
+    chips.forEach(c => { c._syl = null; c._hold = null; c._holdAt = null; });
     // with syllable marks, each syllable lights with its note; otherwise the plain line
     box.querySelectorAll(".lch-row").forEach(r => r.remove());
     // v0.237: a part sings the melody's syllables, by time (partSyllables)
     const me = partMe(), syl = lyric.syl && me ? partSyllables(SEQ[i].items, lyric.syl, alongItemsOf(SEQ[i])) : lyric.syl;
-    const marked = !!syl && fillSyllables(textEl, chips, syl, alongItemsOf(SEQ[i]), bubbles);
+    const marked = !!syl && fillSyllables(textEl, chips, syl, alongItemsOf(SEQ[i]), bubbles, wordsAlone);
     if (!marked) textEl.textContent = lyric.text;   // a line without syllable marks shows plain words, bubbles or not
     line._stfText = lyric.text;
     if (marked) line._stfWords = Array.isArray(syl) ? syl : parseSyl(syl);
