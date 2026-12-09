@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.352</title>
+<title>Melodies by Ear v0.357</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -849,6 +849,7 @@
     bottom: -21px; border-top: 1px solid var(--line); pointer-events: none; }
   .all-line .bn { font-size: .75rem; color: var(--muted); min-width: 22px; }
   .all-line .rep-label { font-size: .75rem; font-style: italic; color: var(--muted); margin-right: 4px; }
+  #allNotes:not(.rep-labels) .rep-label { display: none; }    /* v0.353 (Lynn, chat #68): off unless asked for */
   .all-line .n { font-size: .9rem; padding: 3px 6px; }
   /* Lyrics under each Play along line: larger than the solfège, easy to read */
   /* v0.173: the words close under their own notes (the row gap is for wrapped rows of notes,
@@ -879,6 +880,10 @@
   #allNotes.lyrics-only .n, #allNotes.lyrics-only .bar, #allNotes.lyrics-only .trip { display: none; }
   #allNotes.lyrics-only .all-line { flex-wrap: nowrap; align-items: baseline; margin-bottom: 12px; }
   #allNotes.lyrics-only .al-lyric { flex: 1 1 0; min-width: 0; padding-left: 4px; margin-top: 0; }
+  /* v0.353: a short line shown at the end of the line before (renderAlongLyrics); its own line folds away */
+  .al-tail { margin-left: .3em; }
+  html:root #allNotes.lyrics-only .all-line.al-joined { height: 0; min-height: 0; margin: 0; padding: 0; overflow: hidden; border: 0; }
+  html:root #allNotes.lyrics-only .all-line.al-joined::after { display: none; }
 
   .along-start label { font-size: .85rem; color: var(--muted); display: block; margin-bottom: 4px; }
   /* The key, big in a gold box: Play along's key line and the warm-up share this look (v0.134) */
@@ -1755,7 +1760,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.352</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.357</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -2389,6 +2394,7 @@
       </select>
       <p class="hint" data-s="along.repeatsHint"></p>
       <p class="hint" id="repeatsDrop" data-s="along.repeatsDrops" hidden></p>
+      <label class="switch follow"><input type="checkbox" id="repeatLabels"><span class="track"></span> <span data-s="along.repeatLabels"></span></label>   <!-- v0.353 -->
     </div>
     <div class="plan" id="planBox" hidden>
       <div class="plan-chorus" id="planChorusRow">
@@ -3318,6 +3324,7 @@ const STRINGS = {
     "repeatsSkip": "Skip them (each part once)",
     "repeatsHint": "Skip them plays each repeated part once, with the last ending. D.C. and D.S. are always followed: they’re the song’s form. The choice is kept for each song.",
     "repeatsDrops": "Skipping leaves out the words this song gives for a later time through.",
+    "repeatLabels": "Show repeat labels (1st ending, after the D.S.…)",
     "keyAria": "Key for this song",
     "keyDownAria": "Lower the key a half step",
     "octDown": "Octave −",
@@ -18526,7 +18533,10 @@ function readMySong(text, id, opt = {}) {
       const r = src[o.i], w = (r.passes && r.passes[o.time]) || (r.words != null || r.whole ? r : null);
       const out = { ...r, src: o.i, ...(written ? { line: o.i } : {}), time: o.time, ending: o.ending, afterJump: o.after,
         words: w ? w.words : null, whole: w ? !!w.whole : false, meaning: w ? w.meaning : undefined, wn: w ? w.wn : r.wn,
-        ...(o.landed ? { landed: true } : {}) };
+        ...(o.landed ? { landed: true } : {}),
+        // v0.357: a line the format made start here: an ending's first line, the Coda's, or the line after a [To Coda]
+        // (Words only may show it at the end of the line before)
+        ...(marks[o.i].ending || marks[o.i].coda || (o.i > 0 && marks[o.i - 1].toCoda) ? { brk: true } : {}) };
       if (!w && r.passes) out.missingPass = o.time;
       const lp = o.noPickup && r.m ? linePickupOf(r.m) : null;
       if (lp) {          // v0.348: this time the pickup isn't sung: the line, its places and its chords without it
@@ -18740,6 +18750,7 @@ function readMySong(text, id, opt = {}) {
   const phrase = r => ({ m: r.m, bars: itemsOf(r).filter(x => x.bar).length,
     ...(r._pl ? { frets: r._pl } : {}),          // v0.328
     ...(r.line != null ? { line: r.line } : {}),
+    ...(r.brk ? { brk: true } : {}),     // v0.357: the format made this line start here (Words only may join it; unroll)
     ...(r.time > 1 || r.ending || r.afterJump ? { rep: { time: r.time, ending: r.ending || null, after: r.afterJump || null } } : {}) });
   const barsOf = sec => sec.rows.reduce((a, r) => a + phrase(r).bars, 0);
   const firstBars = [], chorusBars = [];
@@ -19193,6 +19204,7 @@ function mkPhrase(kind, verse, k, firstBarNum) {
     nextPickup: nextPickupIn(VERSE_M, CHORUS_M, kind, verse, k),      // v0.230: for phraseRelation's last-note rule
     section: part ? part.label : sectionName(kind, verse),
     rep, repLabel: label,
+    brk: typeof entry !== "string" && !!entry.brk,       // v0.356: an ending's or the Coda's first line
     id: phraseIdIn(SONG, kind, verse, k, entry, false),
     shortId: phraseIdIn(SONG, kind, verse, k, entry, true),
     bars: nBars > 1 ? T("phrase.bars", { a: firstBarNum, b: lastBarNum }) : T("phrase.bar", { a: firstBarNum })
@@ -23943,6 +23955,7 @@ function lyricChordRoom(syl, list, total) {
 // v0.310: does Play along have words to show? Not with Hide the lyrics, an instrumental, or a Lyrics to show with no words
 // (Lynn, chat #55: an empty My lyrics left Words only and Words in bubbles blank, with no chips either, in every song)
 const alongLyricsOn = () => !$("hideLyrics").checked && !SONG.instrumental && lyricSets().length > 0;
+const ALONG_JOIN_WORDS = 3;        // v0.353: the longest line Words only joins to the line before
 function renderAlongLyrics() {
   const show = alongLyricsOn();
   const view = notesView("along"), notesShown = !WORDS_VIEWS.includes(view) || !show;     // v0.295: Notes
@@ -23958,14 +23971,39 @@ function renderAlongLyrics() {
   const withMeaning = $("showMeaning").checked;
   const lines = [...$("allNotes").querySelectorAll(".all-line")];
   if (lines.length !== SEQ.length) reportError(T("err.alongLines", { lines: lines.length, phrases: SEQ.length }));
+  // v0.353 (Lynn, chat #68: "you." alone on a line after "…a sleigh ride together with"): in Words only, a short line
+  // that starts an ending, the Coda, or follows a [To Coda] line (v0.356–v0.357: only there, where the song text had to start a new line; lyrics often have
+  // no punctuation, so any short line after one would join Yankee Doodle's "Yankee Doodle dandy" too)
+  // (up to ALONG_JOIN_WORDS words) whose line before, as played, ends without , . ; : ! ? is shown at the end of that
+  // line, as a lyric sheet prints it. A song's endings and Coda must start new lines, so such short lines are common.
+  // Its words still light in their own time (each syllable keeps its chip); its own line folds away. Not with the
+  // beat count, a meaning line, or a heading or comment between the two.
+  $("allNotes").querySelectorAll(".al-tail").forEach(t => t.remove());
+  const joinOn = wordsAlone && !staffOn && !$("beatCount").checked;
+  const lyricOf = i => show ? alongLyricFor(set, SEQ[i]) : null;
+  const joins = lines.map((line, i) => {
+    if (!joinOn || i === 0 || line.previousElementSibling !== lines[i - 1]) return false;
+    const ly = lyricOf(i), before = lyricOf(i - 1);
+    if (!ly || !before || ly.meaning || before.meaning || !before.text.trim() || LINE_END_PUNCT_RE.test(before.text.trim())) return false;
+    if (!SEQ[i].brk) return false;      // v0.356: only where the format made a new line start (an ending, the Coda; v0.357: after a To Coda)
+    const n = ly.text.trim().split(/\s+/).filter(Boolean).length;
+    return n > 0 && n <= ALONG_JOIN_WORDS;
+  });
+  for (let i = 1; i < joins.length; i++) if (joins[i] && joins[i - 1]) joins[i] = false;     // never onto a line that's joined itself
   lines.forEach((line, i) => {
     line.classList.remove("lb-on");
+    line.classList.toggle("al-joined", joins[i]);
     line._stfWords = null; line._stfText = null;    // v0.287: for Staff + words
     const box = line.querySelector(".al-lyric");
     const lyric = show ? alongLyricFor(set, SEQ[i]) : null;
     box.hidden = !lyric;
     if (!lyric) return;
-    const textEl = box.querySelector(".al-text");
+    let textEl = box.querySelector(".al-text");
+    if (joins[i]) {             // v0.353: the words go at the end of the line before's
+      box.hidden = true;
+      textEl = document.createElement("span"); textEl.className = "al-tail";
+      lines[i - 1].querySelector(".al-lyric .al-text").append(textEl);     // in its words, so it flows on with them
+    }
     const chips = [...line.querySelectorAll(LINE_CHIPS)];
     chips.forEach(c => { c._syl = null; c._hold = null; c._holdAt = null; });
     // with syllable marks, each syllable lights with its note; otherwise the plain line
@@ -23977,7 +24015,7 @@ function renderAlongLyrics() {
     line._stfText = lyric.text;
     if (marked) line._stfWords = Array.isArray(syl) ? syl : parseSyl(syl);
     line.classList.toggle("lb-on", marked && bubbles);
-    if (chordsAbove) placeLyricChords(line, textEl, chips, alongItemsOf(SEQ[i]));
+    if (chordsAbove) placeLyricChords(joins[i] ? lines[i - 1] : line, textEl, chips, alongItemsOf(SEQ[i]));
     const mean = box.querySelector(".al-mean");
     mean.textContent = lyric.meaning || "";
     mean.hidden = !(withMeaning && lyric.meaning);
@@ -27704,7 +27742,7 @@ function makeLineNumbers(box, gutter, frame) {
   nums.className = "ln-nums"; probe.className = "ln-probe";
   probe.setAttribute("aria-hidden", "true"); probe.tabIndex = -1; probe.readOnly = true;
   gutter.replaceChildren(nums); document.body.append(probe);
-  let tops = [], rows = [], marks = new Map(), marksFor = null, here = 0, layoutKey = "", base = 0, lineH = 0, firstRow = 0;
+  let tops = [], rows = [], marks = new Map(), marksFor = null, here = 0, layoutKey = "", base = 0, lineH = 0, rowH = 0, firstRow = 0;
   const cache = new Map();                 // a line's text -> its rows, for the current layoutKey
   const linesOf = text => normalizeBreaks(text).split("\n");
   const COPY_STYLE = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontVariant", "lineHeight", "letterSpacing", "wordSpacing", "tabSize", "whiteSpace",
@@ -27736,27 +27774,37 @@ function makeLineNumbers(box, gutter, frame) {
     }
     const lines = linesOf(box.value);
     rows = lines.map(rowsOf);
+    // v0.353 (Lynn's iPhone: the text rose above its numbers, already by line 10): a row's real height, from the whole
+    // text measured at once. Safari rounds each row of a text box to the screen's pixels (19 px, not the 19.04 that
+    // 1.4 × the font size asks for), so rows × the line height drifted a little more on every row.
+    const total = rows.reduce((a, r) => a + r, 0);
+    rowH = lineH;
+    if (total > 1) {
+      probe.value = box.value;
+      const h = (probe.scrollHeight - base) / (total - 1);
+      if (Math.abs(h - lineH) < lineH / 4) rowH = h;    // (a row count gone wrong would show as a far-off height: then the line height)
+    }
     probe.value = "";
     tops = []; let y = 0;
-    for (const r of rows) { tops.push(y); y += r * lineH; }
+    for (const r of rows) { tops.push(y); y += r * rowH; }
     // the box as tall as its text: the frame scrolls, not the box (min-height fills the frame)
-    box.style.height = (base + (y - lineH) + px("borderTopWidth") + px("borderBottomWidth")) + "px";
+    box.style.height = (base + (y - rowH) + px("borderTopWidth") + px("borderBottomWidth")) + "px";
     if (box.scrollTop) box.scrollTop = 0;
     if (nums.children.length !== lines.length) {
       nums.replaceChildren(...lines.map((_, i) => { const sp = document.createElement("span"); sp.textContent = i + 1; return sp; }));
       gutter.style.width = `calc(${String(lines.length).length}ch + 9px)`;
     }
     nums.style.top = firstRow + "px";
-    [...nums.children].forEach((sp, i) => { sp.style.top = tops[i] + "px"; sp.style.lineHeight = lineH + "px"; });
+    [...nums.children].forEach((sp, i) => { sp.style.top = tops[i] + "px"; sp.style.lineHeight = rowH + "px"; });
     paint();
     return true;
   };
   // where line n's first row (or row k of it) is in the frame's scrolled content
-  const yOf = (n, k = 0) => box.offsetTop + firstRow + tops[n - 1] + k * lineH;
+  const yOf = (n, k = 0) => box.offsetTop + firstRow + tops[n - 1] + k * rowH;
   const showRange = (top, bottom) => {
     const view = frame.clientHeight;
-    if (top < frame.scrollTop) frame.scrollTop = Math.max(0, top - lineH);
-    else if (bottom > frame.scrollTop + view) frame.scrollTop = bottom - view + lineH;
+    if (top < frame.scrollTop) frame.scrollTop = Math.max(0, top - rowH);
+    else if (bottom > frame.scrollTop + view) frame.scrollTop = bottom - view + rowH;
   };
   // the caret's row in view in the frame (it no longer scrolls the box)
   const revealCaret = () => {
@@ -27764,7 +27812,7 @@ function makeLineNumbers(box, gutter, frame) {
     const before = linesOf(box.value.slice(0, box.selectionEnd)), n = before.length;
     const k = rowsOf(before[n - 1]) - 1;
     probe.value = "";
-    showRange(yOf(n, k), yOf(n, k) + lineH);
+    showRange(yOf(n, k), yOf(n, k) + rowH);
   };
   let queued = false;
   const soon = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; measure(); }); } };
@@ -27774,8 +27822,9 @@ function makeLineNumbers(box, gutter, frame) {
   box.addEventListener("input", () => { measure(); revealCaret(); });       // at once, so the box never scrolls itself
   box.addEventListener("scroll", () => { if (box.scrollTop) box.scrollTop = 0; });
   let caretQueued = false;
-  document.addEventListener("selectionchange", () => {
-    if (document.activeElement !== box || caretQueued) return;
+  document.addEventListener("selectionchange", e => {
+    // v0.355: not the hidden measuring box's own (setting its value moves its selection), or measuring would follow the caret forever
+    if (e.target === probe || document.activeElement !== box || caretQueued) return;
     caretQueued = true; requestAnimationFrame(() => { caretQueued = false; revealCaret(); });
   });
   const ro = new ResizeObserver(soon);
@@ -27799,6 +27848,7 @@ function makeLineNumbers(box, gutter, frame) {
     },
     // where line n's first row is, in pixels from the box's first row (tests)
     topOf: n => { measure(); return tops[n - 1]; },
+    rowHeight: () => { measure(); return rowH; },
     refresh: () => { layoutKey = ""; measure(); }
   };
 }
@@ -28957,7 +29007,7 @@ for (const [name, [main, copy]] of Object.entries(LEVEL_IDS)) {
   $(copy).addEventListener("change", () => { $(main).value = $(copy).value; renderLevel(name); savePrefs(); });
 }
 
-const prefIds = ["speakersAwake", "drillOrder", "layout", "screenView", "alongMoreOpen", "alongShowOpen", "drillMoreOpen", "drillOpen", "metroOpen", "alongOpen", "notesOpen", "alongChords", "alongBubbles", "alongView", "staffClef", "staffWritten", "staffColors", "staffLetters", "drillShowOpen", "drillView", "drillStaffClef", "drillStaffWritten", "drillStaffColors", "drillStaffLetters", "tabPrefer", "drillTabPrefer", "tabRhythm", "tabRhythmWith", "drillTabRhythm", "drillTabRhythmWith", "beatCount", "beatEighths", "drillBeat", "drillBeatEighths", "drillMode", "cueType", "hideLyrics", "autoPhraseName", "followLine", "visDelay", "countIn", "clickAll", "loop", "autoReveal", "doFirst", "melodyLevel", "clickLevel", "partsLevel", "partsSound", "partsFade", "drillWith", "drillNoteFirst", "drillNoteMelody", "timbre", "fineTune", "lyricSet", "showMeaning", "autoLyrics", "drillVerse", "seqSel", "tuneInst", "tuneSound", "chorusMode", "songSel", "tuneVol", "legato", "talkOn", "talkSay", "talkSwing", "talkSpeed", "talkVol", "talkNudge", "talkAccent", "talkSqueeze", "talkClick", "alongMelody", "metroMeter", "wakeOn", "theme", "minorWay", "noteShapes", "barLines", "warmShow", "warmSet", "warmMode", "warmDoFirst", "chordStyle", "chordSimple", "chordKey", "showHolds", "catSel", "mapOpen", "filterDiatonic", "instNotes", "ownLow", "ownHigh", "ownNotes", "pianoOpen", "fretOpen", "fbLight", "vpSyl", "vpLayoutC", "vpSound", "vpLight", "vpLitLook", "vpColors", "vpColorSet", "vpColorBy", "vpColorLook", "madeLength", "madeSixteenths", "madeBigLeaps", "madeWarm", "madeScale", "madeMeter", "madeBlue", "madeTopOn", "madeTop", "madeSwing", "findOpen", "findKind", "findIv", "findEnd", "findWhere", "findUneven", "findRepeats", "findIvMin", "findEndMin", "roundVoices", "roundMe", "roundTimes", "roundVoiceSound", "roundLevel", "listenCat", "listenWhat", "listenGap", "listenEnd", "listenShow", "listenOrder", "listenTimes", "listenSpeed", "listenDoFirst"];
+const prefIds = ["speakersAwake", "drillOrder", "layout", "screenView", "alongMoreOpen", "alongShowOpen", "drillMoreOpen", "drillOpen", "metroOpen", "alongOpen", "notesOpen", "alongChords", "alongBubbles", "repeatLabels", "alongView", "staffClef", "staffWritten", "staffColors", "staffLetters", "drillShowOpen", "drillView", "drillStaffClef", "drillStaffWritten", "drillStaffColors", "drillStaffLetters", "tabPrefer", "drillTabPrefer", "tabRhythm", "tabRhythmWith", "drillTabRhythm", "drillTabRhythmWith", "beatCount", "beatEighths", "drillBeat", "drillBeatEighths", "drillMode", "cueType", "hideLyrics", "autoPhraseName", "followLine", "visDelay", "countIn", "clickAll", "loop", "autoReveal", "doFirst", "melodyLevel", "clickLevel", "partsLevel", "partsSound", "partsFade", "drillWith", "drillNoteFirst", "drillNoteMelody", "timbre", "fineTune", "lyricSet", "showMeaning", "autoLyrics", "drillVerse", "seqSel", "tuneInst", "tuneSound", "chorusMode", "songSel", "tuneVol", "legato", "talkOn", "talkSay", "talkSwing", "talkSpeed", "talkVol", "talkNudge", "talkAccent", "talkSqueeze", "talkClick", "alongMelody", "metroMeter", "wakeOn", "theme", "minorWay", "noteShapes", "barLines", "warmShow", "warmSet", "warmMode", "warmDoFirst", "chordStyle", "chordSimple", "chordKey", "showHolds", "catSel", "mapOpen", "filterDiatonic", "instNotes", "ownLow", "ownHigh", "ownNotes", "pianoOpen", "fretOpen", "fbLight", "vpSyl", "vpLayoutC", "vpSound", "vpLight", "vpLitLook", "vpColors", "vpColorSet", "vpColorBy", "vpColorLook", "madeLength", "madeSixteenths", "madeBigLeaps", "madeWarm", "madeScale", "madeMeter", "madeBlue", "madeTopOn", "madeTop", "madeSwing", "findOpen", "findKind", "findIv", "findEnd", "findWhere", "findUneven", "findRepeats", "findIvMin", "findEndMin", "roundVoices", "roundMe", "roundTimes", "roundVoiceSound", "roundLevel", "listenCat", "listenWhat", "listenGap", "listenEnd", "listenShow", "listenOrder", "listenTimes", "listenSpeed", "listenDoFirst"];
 // v0.178: each window saves only the settings changed in it since it last saw them; the others are
 // written as they are in storage now. So another window or tab of the app, opened earlier, can't
 // write its older values over a newer sync or setting (Lynn's lost sync). A setting not yet in
@@ -29037,6 +29087,11 @@ ensureOption($("staffClef"), "treble");
 ensureOption($("drillStaffClef"), "treble");
 ensureOption($("tabPrefer"), "open");     // v0.326; v0.330: a new user's is Use the open strings (Lynn, chat #62)
 ensureOption($("drillTabPrefer"), "open");
+// v0.353 (Lynn, chat #68: "2nd and 4th ending, after the D.S." is too much for most singers, young students above
+// all): Play along's labels for repeated lines, endings and jumps only when asked for (Phrase Parrot keeps its names)
+const applyRepeatLabels = () => $("allNotes").classList.toggle("rep-labels", $("repeatLabels").checked);
+applyRepeatLabels();
+$("repeatLabels").addEventListener("change", applyRepeatLabels);
 applyView("along");
 applyView("drill");
 // v0.170: Phrase Parrot (open by default) and Tempo and metronome (closed) come back as they were left
@@ -29298,7 +29353,9 @@ const applyHolds = () => { document.documentElement.dataset.holds = $("showHolds
 applyHolds();
 $("showHolds").addEventListener("change", () => { applyHolds(); savePrefs(); renderAlongLyrics(); });   // v0.171: chords on a held line move to its word
 // v0.224: Show the beat count (the whole app's choice); Count every eighth note only for 6/8, 9/8, 12/8
-const applyBeatCount = () => { $("allNotes").classList.toggle("bc-on", $("beatCount").checked); bcPlaceAll(); };
+const applyBeatCount = () => { $("allNotes").classList.toggle("bc-on", $("beatCount").checked);
+  if (document.querySelector("#allNotes .all-line")) renderAlongLyrics();    // v0.353: no joined lines with the beat count
+  bcPlaceAll(); };
 $("beatEighthsRow").hidden = !bcCompound(METER);
 $("beatEighthsText").textContent = T(bcThirdsKey([METER]));
 applyBeatCount();
