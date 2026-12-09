@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.348</title>
+<title>Melodies by Ear v0.351</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1040,6 +1040,24 @@
   .ms-problems li { color: var(--warn); font-size: .9rem; cursor: pointer; }
   .ms-problems li.copied { text-decoration: underline; }
   .ms-problems li.ms-warn { color: var(--ink); font-style: italic; }       /* v0.245: a warning (the song still opens) */
+  /* v0.349: a message about a line goes to it when tapped; its Copy button copies it (the label is drawn
+     from aria-label, so the item's text stays the message alone) */
+  .ms-problems li[data-line] .ms-msg { text-decoration: underline dotted; text-underline-offset: 3px; }
+  .ms-copy { margin-left: 8px; padding: 1px 8px; font: inherit; font-size: .75rem; font-style: normal; color: var(--ink);
+    background: var(--card); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; vertical-align: 1px; }
+  .ms-copy::before { content: attr(aria-label); }
+  /* v0.349: line numbers beside a text box (makeLineNumbers): one number for each line of the text,
+     level with the line's first row when it wraps */
+  .ln-box { display: flex; align-items: flex-start; }
+  .ln-box > textarea { flex: 1; min-width: 0; }
+  .ln-gutter { flex: none; position: relative; overflow: hidden; font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: .68rem; color: var(--muted); text-align: right; user-select: none; -webkit-user-select: none; }
+  .ln-nums { position: absolute; left: 0; right: 5px; top: 0; }
+  .ln-nums span { position: absolute; right: 0; white-space: nowrap; }
+  .ln-nums span.ln-warn { color: var(--ink); font-style: italic; }
+  .ln-nums span.ln-err { color: var(--warn); font-weight: 700; }
+  .ln-nums span.ln-here { color: #fff; background: var(--teal); border-radius: 3px; padding: 0 2px; font-style: normal; }
+  .ln-mirror { position: absolute; left: -10000px; top: 0; visibility: hidden; pointer-events: none; }
   .undo-btns { display: flex; gap: 8px; margin: 6px 0 4px; }
   .undo-btns button:disabled { opacity: .45; }
   .settings label.fname-label { margin-top: 10px; }
@@ -1733,7 +1751,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.348</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.351</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -1801,7 +1819,7 @@
         <button class="chipbtn" id="msRedo" data-s="ui.redo"></button>
         <button class="chipbtn" id="msClear" data-s="ui.clear"></button>   <!-- v0.268 -->
       </div>
-      <textarea id="msText" rows="16" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+      <div class="ln-box"><div class="ln-gutter" id="msGutter" aria-hidden="true"></div><textarea id="msText" rows="16" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div>   <!-- v0.349: line numbers -->
       <div class="mine-btns">
         <button class="chipbtn" id="msCheck" data-s="mysongs.check"></button>
         <button class="chipbtn" id="msSave" data-s="ui.save"></button>
@@ -4101,6 +4119,9 @@ const STRINGS = {
     "template": "Melodies by Ear song\nTitle: My song\nKey: C\nTime: 4/4\nTempo: 100\n\n# Lines starting with # are notes to yourself.\n# Notes: syllable:length, the length in eighth notes (2 = a quarter note).\n# Words: one syllable per note; - splits a word, _ holds a syllable.\n# A minor key: Key: E minor, then a line Minor: do-based (or Minor: la-based).\n\nVerse 1\n| do:2 re:2 mi:2 do:2 | mi:2 fa:2 so:4\nHere are the words for it now,\n\n| so:1 la:1 so:1 fa:1 mi:2 do:2 | re:2 ti,:2 do:4\nAnd a sec-ond line to sing a-long.\n",
     "line": "Line {n}: {msg}",
     "lineWarn": "Line {n} (a warning; the song can still open): {msg}",
+    "lineCue": "Line {n} (“{cue}”): {msg}",
+    "lineWarnCue": "Line {n} (“{cue}”; a warning, the song can still open): {msg}",
+    "lineGone": "The box has no line {n} now: the text changed since it was checked. Tap Check again.",
     "checkNote": "{text} (Delete this “# check:” line once it’s right.)",
     "minorAdded": "Minor: do-based was added, since this minor song didn’t say how its notes are named. If they’re named with la as the home note, change it to Minor: la-based.",
     "needFirstLine": "a song’s first line must be “{line}” (then Title:, Key: and Time:).",
@@ -4160,6 +4181,8 @@ const STRINGS = {
     "swingCompound": "this song is in {meter}: swing is only for meters whose beats divide in two ({list}).",
     "badTempo": "can’t read the tempo “{v}”. Write the beats per minute, from 40 to 200 (for example Tempo: 100).",
     "badToken": "can’t read “{tok}”. Write each note as syllable:length (for example do:2), with | for bar lines.",
+    "parenMid": "“{tok}”: parentheses go only around the pickup at the very start of a notes line, before its first |. Notes at the end of a line that lead into the next line are written as plain notes, without parentheses.",
+    "parenOpen": "the pickup’s “(” needs a “)” before the line’s first |, as in (so,:1) | do:2 …",
     "noBars": "a notes line needs at least one bar line (|).",
     "pickupLong": "the pickup (before the first |) is {sum} eighths, longer than a bar of {need}.",
     "barCount": "bar {i} has {sum} eighths, needs {need}.",
@@ -4201,6 +4224,7 @@ const STRINGS = {
     "markLoop": "the repeats and jumps never come to an end.",
     "laterMarks": "a later verse or chorus follows the repeats and jumps of verse 1 (or of the first chorus). Leave the marks off this line, or make them the same.",
     "passWordsExtra": "words marked [{k}], but this line is played only {times}.",
+    "passTwice": "the words for time {k} through these notes are given twice. Each time gets one words line: [1], [2], or several times on one line, as in [2,4].",
     "passWordsMissing": "no words for time {k} through these notes. Add a words line starting with [{k}], or give one plain words line for every time.",
     "times1": "once",
     "timesN": "{n} times",
@@ -4213,10 +4237,10 @@ const STRINGS = {
     "empty": "Nothing to check yet: type or paste a song in the box.",
     "ok": "No mistakes found: {verses}{chorus}.",
     "okChorus": " and a chorus",
-    "problems1": "1 mistake to fix (tap one to copy it):",
-    "problemsN": "{n} mistakes to fix (tap one to copy it):",
-    "warnings1": "1 warning to look at (the song can still open; tap it to copy it):",
-    "warningsN": "{n} warnings to look at (the song can still open; tap one to copy it):",
+    "problems1": "1 mistake to fix (tap one to go to its line):",
+    "problemsN": "{n} mistakes to fix (tap one to go to its line):",
+    "warnings1": "1 warning to look at (the song can still open; tap it to go to its line):",
+    "warningsN": "{n} warnings to look at (the song can still open; tap one to go to its line):",
     "saved": "Saved. Tap Open this song to use it.",
     "savedOpen": "Saved. This song is open now: tap Open this song to load your changes.",
     "savedBroken": "Saved, with mistakes to fix before it can open:",
@@ -5227,11 +5251,18 @@ function chordQuality(raw, minor) {
   if (!/^(maj|sus|add|dim|alt|[0-9]|[♭♯+()])*$/.test(q)) return null;
   return (isMinor ? "-" : "") + q;
 }
+// v0.349 (Lynn, chat #67: Sleigh Ride's "C N.C."): "N.C.", no chord: the chords stop until the next
+// one. Typed N.C., NC or N/C (any case, @ as for any chord); the app's token is "NC", shown and
+// written "N.C." in every chord style. Part of the file format (like the chord letters), so never
+// translated. MusicXML's <kind>none</kind> and ABC's "N.C." are read as it.
+const NO_CHORD_TOK = "NC", NO_CHORD_NAME = "N.C.";
+const NO_CHORD_RE = /^n\s*[.\/]?\s*c\.?$/i;
 // The app's token for a chord name, or null if it can't be read. doMidi is
 // do's pitch; doLetter is do's letter (0 = C ... 6 = B), from the Key line, so
 // letter names are placed by their spelling (in F, B is #4 and B♭ is 4).
 function chordToken(name, doMidi, doLetter) {
   const s = String(name).trim();
+  if (NO_CHORD_RE.test(s)) return NO_CHORD_TOK;          // v0.349
   const fromLetter = (letter, a) => {
     const li = LETTERS.indexOf(letter), d = letterStep(li, doLetter);
     const diff = pcDiff(LETTER_PC[li] + (CHORD_ACC[a] === "b" ? -1 : CHORD_ACC[a] === "#" ? 1 : 0), doMidi + MAJOR_STEPS[d]);
@@ -5307,7 +5338,7 @@ const INTERNATIONALE_CHORUS = [
   "(so,:2) | mi:3 mi:1 re:2 so,:2 | do:4 ti,:3",
   "(ti,:1) | la,:3 si,:1 la,:2 re:2 | re:6",
   "(mi:1.5 re:0.5) | do:4 so,:2 la,:2 | la,:4 fa,:2",
-  "(re:1.5 do:0.5) | ti,:2 ti,:2 la,:3 (so,:1) | mi:7",
+  "(re:1.5 do:0.5) | ti,:2 ti,:2 la,:3 so,:1 | mi:7",      // v0.349: so, leads into the bar, as a plain note (parentheses only start a line)
   "(mi:1) | so:3 so:1 fa:1.5 fa:0.5 mi:2 | re:2 mi:2 fa:3",
   "(fa:1) | mi:3 mi:1 re:3 do:1 | do:6"
 ];
@@ -17992,7 +18023,8 @@ function wordsRow(line) {
 const MARK_AT_START = { segno: "segno", coda: "coda" };
 const MARK_AT_END = { fine: "fine", tocoda: "toCoda", dc: "dc", dcalfine: "dc", dcalcoda: "dc", ds: "ds", dsalfine: "ds", dsalcoda: "ds" };
 const ENDING_RE = /^\s*\d+(\s*,\s*\d+)*\s*$/;
-const PASS_WORDS_RE = /^\[(\d+)\]\s*(.*)$/;
+// v0.349 (Lynn, chat #67): "[2,4] words", the same words for each time listed
+const PASS_WORDS_RE = /^\[(\d+(?:\s*,\s*\d+)*)\]\s*(.*)$/;
 // a notes line: starts with "|" or a pickup, perhaps after marks in brackets
 const NOTES_LINE_RE = /^[|(]|^(\[[^\]]*\]\s*)+(\||\(\s*[a-z]+[',]*:)/i;
 const markKey = text => text.toLowerCase().replace(/[.\s]/g, "");
@@ -18174,6 +18206,44 @@ function playOrder(marks, opt = {}) {
   }
   return { order, problems };
 }
+// v0.349: what's wrong with a notes line's notes (its marks and places already taken off), as
+// { key, vars } for Check, or null. The one check for the melody's lines and a harmony part's
+// (caveat 3). Parentheses go only around the line's opening pickup, before its first "|"
+// (Lynn, chat #67: "| do:2 (so:2 so:2 so:2)" at a line's end was read as plain notes with no
+// message, and the warnings it caused pointed elsewhere; lesson 265).
+function notesLineProblem(m) {
+  const toks = m.split(/\s+/).filter(Boolean);
+  const bad = toks.find(t => t !== "|" && !MY_NOTE_TOKEN.test(t));
+  if (bad) return { key: "mysongs.badToken", vars: { tok: bad } };
+  const bar = toks.indexOf("|"), opens = toks[0].startsWith("("), close = toks.findIndex(t => t.endsWith(")"));
+  if (opens && (close < 0 || (bar >= 0 && close > bar))) return { key: "mysongs.parenOpen", vars: {} };
+  const stray = toks.find((t, i) => (i > 0 && t.startsWith("(")) || (t.endsWith(")") && (!opens || i !== close)));
+  return stray ? { key: "mysongs.parenMid", vars: { tok: stray } } : null;
+}
+// v0.349 (Lynn, chat #67: 18 messages by line number, with no way to find the lines): a few words
+// naming line n (1 = the first) of a song's text, for its Check messages. A words line: its first
+// words (marks and [1] labels off). A notes line, or its Chords or Frets line: the words line under
+// it, or its first notes when it has none (an instrumental line). A meaning line: its words. The
+// header, headings, Part: lines and comments: "" (the message names them already).
+const LINE_CUE_WORDS = 4;
+function songLineCue(lines, n) {
+  const at = i => (lines[i] || "").trim();
+  const sub = l => CHORDS_LINE_RE.test(l) || FRETS_LINE_RE.test(l);
+  const other = l => !l || l.startsWith("#") || HEAD_LINE_RE.test(l) || SONG_FIRST_LINE_RE.test(l) || !!lyricHeading(l) || COMMENT_LINE_RE.test(l) || PART_LINE_RE.test(l);
+  const few = list => list.slice(0, LINE_CUE_WORDS).join(" ") + (list.length > LINE_CUE_WORDS ? "…" : "");
+  const words = l => { const w = l.replace(/^(\[[^\]]*\]\s*)+/, ""), syls = parseSyl(w); return few((syls ? sylPlain(syls) : w).split(/\s+/).filter(Boolean)); };
+  const notes = l => few(l.split(/\s+/).filter(t => /^\(?[a-z]+[',]*:/i.test(t)).map(t => t.replace(/^\(/, "").replace(/:.*$/, "")));
+  let i = n - 1, l = at(i);
+  if (other(l)) return "";
+  if (sub(l)) { while (i > 0 && sub(at(i))) i--; l = at(i); if (!NOTES_LINE_RE.test(l)) return ""; }
+  if (NOTES_LINE_RE.test(l)) {
+    let j = i + 1;
+    while (j < lines.length && sub(at(j))) j++;
+    const w = at(j);
+    return w && !other(w) && !NOTES_LINE_RE.test(w) && !w.startsWith("=") ? words(w) : notes(l);
+  }
+  return words(l.replace(/^=\s*/, ""));
+}
 // opt.skipRepeats (v0.164): the song as played with Repeats: Skip them. The
 // marks are checked the same way either way (with every repeat).
 function readMySong(text, id, opt = {}) {
@@ -18184,10 +18254,10 @@ function readMySong(text, id, opt = {}) {
   const asTyped = syl => typedDo && pitchOf(syl) !== null ? minorDoName(syl) : syl;
   const problems = [];
   // (whole-song problems, n = 0, come first; the rest in line order)
-  const say = (n, key, vars) => problems.push({ n, text: n ? T("mysongs.line", { n, msg: T(key, vars) }) : T(key, vars).replace(/^./, c => c.toUpperCase()) });
+  const say = (n, key, vars) => { const msg = T(key, vars); problems.push({ n, msg, text: n ? T("mysongs.line", { n, msg }) : msg.replace(/^./, c => c.toUpperCase()) }); };
   // v0.245: warnings (the song still opens), and the mistakes Import a file refuses a song for
   const warnings = [], blocks = [];
-  const warn = (n, key, vars) => warnings.push({ n, text: T("mysongs.lineWarn", { n, msg: T(key, vars) }) });
+  const warn = (n, key, vars) => { const msg = T(key, vars); warnings.push({ n, msg, warn: true, text: T("mysongs.lineWarn", { n, msg }) }); };
   const sayBlock = (n, key, vars) => { say(n, key, vars); blocks.push(problems[problems.length - 1].text); };
   lines.forEach((l, i) => { const cm = CHECK_NOTE_RE.exec(l); if (cm) warn(i + 1, "mysongs.checkNote", { text: cm[1].trim() }); });   // v0.273
   // v0.330: the first line, "Melodies by Ear song" (v0.331: the app's own songbook texts have it too)
@@ -18295,10 +18365,18 @@ function readMySong(text, id, opt = {}) {
     ensure();
     const pw = PASS_WORDS_RE.exec(l);          // "[2] words": the words for the 2nd time (v0.161)
     if (pw) {
-      const k = +pw[1], w = { ...wordsRow(pw[2]), wn: n };
-      if (pending) { lastRow = { ...fromPending(), words: null, wn: n, passes: { [k]: w } }; cur.rows.push(lastRow); pending = null; }
-      else if (k > 1 && lastRow && !(lastRow.passes && lastRow.passes[k])) (lastRow.passes = lastRow.passes || {})[k] = w;
-      else { lastRow = { m: null, n: 0, words: null, wn: n, passes: { [k]: w }, comment: takeComments() }; cur.rows.push(lastRow); }
+      // v0.349: "[2,4] words": the same words for each time listed. A "[1…]" (or a list whose times
+      // the line before already has, all of them) starts the next line, as "[1]" always did; a time
+      // given twice in one list, or a list only partly given already, is a mistake.
+      const ks = pw[1].split(",").map(Number), w = { ...wordsRow(pw[2]), wn: n };
+      const twice = ks.find((k, j) => ks.indexOf(k) !== j);
+      if (twice !== undefined) say(n, "mysongs.passTwice", { k: twice });
+      const passes = () => Object.fromEntries(ks.map(k => [k, w]));
+      const has = k => !!(lastRow && lastRow.passes && lastRow.passes[k]);
+      if (pending) { lastRow = { ...fromPending(), words: null, wn: n, passes: passes() }; cur.rows.push(lastRow); pending = null; }
+      else if (ks.every(k => k > 1) && lastRow && !ks.some(has)) Object.assign(lastRow.passes = lastRow.passes || {}, passes());
+      else if (ks.every(k => k > 1) && lastRow && !ks.every(has)) say(n, "mysongs.passTwice", { k: ks.find(has) });
+      else { lastRow = { m: null, n: 0, words: null, wn: n, passes: passes(), comment: takeComments() }; cur.rows.push(lastRow); }
       lastWords = w;
       return;
     }
@@ -18373,8 +18451,8 @@ function readMySong(text, id, opt = {}) {
   const itemsOf = r => r._items || (r._items = parse(r.m));
   const readable = r => {
     if (r._ok != null) return r._ok;
-    const bad = r.m.split(/\s+/).find(t => t !== "|" && !MY_NOTE_TOKEN.test(t));
-    if (bad) { say(r.n, "mysongs.badToken", { tok: bad }); return (r._ok = false); }
+    const bad = notesLineProblem(r.m);          // v0.349: one check, parentheses too
+    if (bad) { say(r.n, bad.key, bad.vars); return (r._ok = false); }
     if (!itemsOf(r).some(x => x.bar)) { say(r.n, "mysongs.noBars"); return (r._ok = false); }
     return (r._ok = true);
   };
@@ -18480,7 +18558,9 @@ function readMySong(text, id, opt = {}) {
       if (!r.borrowed) checkRow(r, firstNote(sec.rows[k + 1]));
       if (!readable(r)) return;
       const notes = itemsOf(r).filter(isSung).length;
-      if (r.words == null) { if (r.missingPass) say(r.n, "mysongs.passWordsMissing", { k: r.missingPass }); else if (hasWords) say(r.n, "mysongs.noWords"); return; }
+      // v0.351: a line with words for each time ([1], [2,4]) that couldn't be laid out as played (the marks have a
+      // mistake, named already) has words: never "no words line" for it
+      if (r.words == null) { if (r.missingPass) say(r.n, "mysongs.passWordsMissing", { k: r.missingPass }); else if (hasWords && !r.passes) say(r.n, "mysongs.noWords"); return; }
       if (r.whole) return;
       const syls = parseSyl(r.words);
       const count = syls ? sylNotes(syls) : 0;
@@ -18490,8 +18570,8 @@ function readMySong(text, id, opt = {}) {
   // v0.235: each harmony part: a name, one line for each written line of verse 1 (and the
   // chorus), every note readable, and each line's bars as long as the melody line's
   const partTokensOK = (pl) => {
-    const bad = pl.m.split(/\s+/).find(t => t !== "|" && !MY_NOTE_TOKEN.test(t));
-    if (bad) { say(pl.n, "mysongs.badToken", { tok: bad }); return false; }
+    const bad = notesLineProblem(pl.m);         // v0.349: the melody's check
+    if (bad) { say(pl.n, bad.key, bad.vars); return false; }
     if (!parse(pl.m).some(x => x.bar)) { say(pl.n, "mysongs.noBars"); return false; }
     return true;
   };
@@ -18637,9 +18717,18 @@ function readMySong(text, id, opt = {}) {
   for (const sec of [...verses, ...choruses]) for (const r of sec.rows) rowPlaces(r);
   if (ftHead && !anyPlaces) warn(ftHead.n, "mysongs.fretsTuningUnused");      // v0.329
   // in line order, and a borrowed line's mistake reported once
-  const sorted = [...new Set(problems.sort((a, b) => a.n - b.n).map(p => p.text))];
-  const sortedWarnings = [...new Set(warnings.sort((a, b) => a.n - b.n).map(p => p.text))];
-  const result = { title, problems: sorted, warnings: sortedWarnings, blocks: [...new Set(blocks)], verses: verses.length, hasChorus: choruses.length > 0, song: null };
+  // v0.349: problemList and warningList give each one's line (n, 0 for the whole song) and the text the
+  // list under the box shows, with the line's first words (songLineCue); problems and warnings stay the
+  // plain texts (Import's lists, tests)
+  const cueLines = normalizeBreaks(String(text)).split("\n");
+  const listed = arr => { const seen = new Set();
+    return arr.sort((a, b) => a.n - b.n).filter(p => !seen.has(p.text) && seen.add(p.text)).map(p => {
+      const cue = p.n ? songLineCue(cueLines, p.n) : "";
+      return { n: p.n, text: p.text, shown: cue ? T(p.warn ? "mysongs.lineWarnCue" : "mysongs.lineCue", { n: p.n, cue, msg: p.msg }) : p.text };
+    }); };
+  const problemList = listed(problems), warningList = listed(warnings);
+  const sorted = problemList.map(p => p.text), sortedWarnings = warningList.map(p => p.text);
+  const result = { title, problems: sorted, warnings: sortedWarnings, problemList, warningList, blocks: [...new Set(blocks)], verses: verses.length, hasChorus: choruses.length > 0, song: null };
   if (sorted.length || !key || !meter) return result;
   // the song, in the same shape as the built-in songs
   // (v0.164) a line played more than once, an ending or a line after a jump keeps
@@ -19265,6 +19354,7 @@ const ACC_SIGN = { "#": "♯", "b": "♭", "": "" };
 // (♭3, ♭6, ♭7), as minor-key numerals are written: Em B7 D C in E minor are i V7 ♭VII ♭VI.
 // (MINOR_DEGREES and minorDegree: under "Chord names typed in a song", above the songs, since v0.222)
 function chordLabel(tok, style, simple, doMidi, minorDo = false) {
+  if (tok === NO_CHORD_TOK) return NO_CHORD_NAME;        // v0.349: the same in every style
   const c0 = parseChord(tok);
   if (!c0) return esc(tok);
   let c = c0;
@@ -19468,7 +19558,7 @@ function validateSong() {
   for (const set of [SONG.chords, SONG.modernChords].filter(Boolean)) for (const [bar, str] of Object.entries(chordBarsOf(set)))
     for (const t of (str || "").trim().split(/\s+/).filter(Boolean)) {
       const [tok, at] = t.split("@");
-      if (!parseChord(tok) || (at != null && !(+at >= 0 && +at < METER.perBar))) say(T("err.badChord", { chord: t, bar }));
+      if ((tok !== NO_CHORD_TOK && !parseChord(tok)) || (at != null && !(+at >= 0 && +at < METER.perBar))) say(T("err.badChord", { chord: t, bar }));
     }
 }
 
@@ -27589,6 +27679,81 @@ function addClearButton(box, btn, undo, say) {
   box.addEventListener("input", render);
   return { render };
 }
+// ---------- Line numbers for a text box (v0.349) ----------
+// A general component (Lynn, chat #67: Check named 18 lines by number, with no way to find
+// them). gutter: an element just left of the box (.ln-gutter, in a .ln-box with it). One
+// number for each line of the text, level with the line's first row when the box wraps it:
+// each line's place is measured in a hidden copy of the box's text, with the same font and
+// width. The numbers move with the box's scrolling. setMarks([[n, "err" | "warn"]]) marks
+// lines (Check's mistakes and warnings) until the text changes; goTo(n) selects line n,
+// scrolls the box to it and marks its number; false when the text has no line n.
+// Every way the text changes is caught: typing (input), and the app setting box.value
+// (Undo, a song shown, a paste converted), through a value property on the box itself.
+function makeLineNumbers(box, gutter) {
+  const nums = document.createElement("div"), mirror = document.createElement("div");
+  nums.className = "ln-nums"; mirror.className = "ln-mirror"; mirror.setAttribute("aria-hidden", "true");
+  gutter.replaceChildren(nums); document.body.append(mirror);
+  let tops = [], marks = new Map(), marksFor = null, here = 0, queued = false, built = "";
+  const linesOf = () => normalizeBreaks(box.value).split("\n");
+  const COPY_STYLE = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "lineHeight", "letterSpacing", "wordSpacing", "tabSize", "whiteSpace", "overflowWrap", "wordBreak", "textTransform"];
+  const sync = () => { nums.style.transform = `translateY(${-box.scrollTop}px)`; };
+  const paint = () => {
+    [...nums.children].forEach((sp, i) => { sp.className = here === i + 1 ? "ln-here" : marks.has(i + 1) ? "ln-" + marks.get(i + 1) : ""; });
+  };
+  const measure = () => {
+    queued = false;
+    if (marksFor !== null && box.value !== marksFor) { marks = new Map(); marksFor = null; here = 0; }
+    const cs = getComputedStyle(box);
+    const px = p => parseFloat(cs[p]) || 0;
+    const width = box.clientWidth - px("paddingLeft") - px("paddingRight");
+    if (width <= 0) return;          // not shown (a closed panel): measured when it shows (the ResizeObserver)
+    const lines = linesOf(), key = width + "|" + cs.fontSize + "|" + box.value;
+    if (key !== built) {
+      for (const p of COPY_STYLE) mirror.style[p] = cs[p];
+      mirror.style.width = width + "px";
+      mirror.replaceChildren(...lines.map(l => { const d = document.createElement("div"); d.textContent = l + "\u200b"; return d; }));
+      tops = [...mirror.children].map(d => d.offsetTop);
+      const lineH = parseFloat(cs.lineHeight) || (mirror.firstChild ? mirror.firstChild.offsetHeight : 16);
+      mirror.replaceChildren();          // v0.350: emptied again, so the page never holds a hidden copy of the text
+      gutter.style.width = `calc(${String(lines.length).length}ch + 9px)`;
+      nums.style.top = (px("borderTopWidth") + px("paddingTop")) + "px";
+      nums.replaceChildren(...lines.map((_, i) => { const sp = document.createElement("span"); sp.textContent = i + 1; sp.style.top = tops[i] + "px"; sp.style.lineHeight = lineH + "px"; return sp; }));
+      built = key;
+    }
+    gutter.style.height = box.offsetHeight + "px";
+    paint(); sync();
+  };
+  const soon = () => { if (!queued) { queued = true; requestAnimationFrame(measure); } };
+  const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
+  if (!proto || !proto.set) throw new Error("makeLineNumbers: the text box's value can't be watched");
+  Object.defineProperty(box, "value", { configurable: true, get() { return proto.get.call(this); }, set(v) { proto.set.call(this, v); soon(); } });
+  box.addEventListener("input", soon);
+  box.addEventListener("scroll", sync);
+  new ResizeObserver(soon).observe(box);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { built = ""; soon(); });
+  soon();
+  return {
+    setMarks(list) { marks = new Map(list.filter(([n]) => n > 0)); marksFor = box.value; here = 0; paint(); },
+    goTo(n) {
+      const lines = linesOf();
+      if (!(n >= 1 && n <= lines.length)) return false;
+      measure();
+      let start = 0;
+      for (let i = 0; i < n - 1; i++) start += lines[i].length + 1;
+      if (marksFor === null) marksFor = box.value;
+      here = n; paint();
+      box.focus({ preventScroll: true });
+      box.setSelectionRange(start, start + lines[n - 1].length);
+      box.scrollTop = Math.max(0, (tops[n - 1] || 0) - box.clientHeight / 3);
+      sync();
+      box.scrollIntoView({ block: "nearest" });
+      return true;
+    },
+    // where line n's first row is, in pixels from the top of the box's text (tests)
+    topOf: n => { measure(); return tops[n - 1]; },
+    refresh: () => { built = ""; measure(); }
+  };
+}
 // Shows one of my sets in the box (null: an empty box for a first set).
 function showSet(id) {
   const st = readLyricSets().find(x => x.id === id) || null;
@@ -29307,12 +29472,31 @@ function renderMySongMenu() {
   $("msOpen").disabled = msCurrent === null;
   $("msDelete").disabled = msCurrent === null;
 }
-// Shows the check's result under the box; each mistake copies when tapped.
+// v0.349: one item of the list under the My songs box (every list there: Check's, Import's, the
+// converters'): the message and a Copy button. opt.line: the box's line it's about; tapping the
+// message then goes to that line (the button copies); any other message copies when tapped, as
+// before (rule 9). opt.warn: a warning's style.
+function msProblemItem(text, opt = {}) {
+  const li = document.createElement("li"), msg = document.createElement("span"), copy = document.createElement("button");
+  msg.className = "ms-msg"; msg.textContent = text;
+  copy.type = "button"; copy.className = "ms-copy"; copy.setAttribute("aria-label", T("ui.copy"));
+  li.append(msg, copy);
+  if (opt.warn) li.className = "ms-warn";
+  if (opt.line) li.dataset.line = opt.line;
+  return li;
+}
+// Shows the check's result under the box. v0.349: each message names its line's first words and
+// goes to its line when tapped; the line numbers beside the box mark the lines with mistakes.
 function showMySongCheck(r, lead) {
   const list = $("msProblems"), st = $("msStatus");
   const warns = r.warnings || [];            // v0.245: warnings after the mistakes, in their own style
-  const item = (p, isWarn) => { const li = document.createElement("li"); li.textContent = p; if (isWarn) li.className = "ms-warn"; return li; };
-  list.replaceChildren(...r.problems.map(p => item(p, false)), ...warns.map(p => item(p, true)));
+  const items = (texts, info, warn) => texts.map((p, i) => {
+    const it = info && info[i];
+    if (it && it.text !== p) throw new Error("showMySongCheck: the problem list and its texts differ at " + i);
+    return msProblemItem(it ? it.shown : p, { warn, line: it ? it.n : 0 });
+  });
+  list.replaceChildren(...items(r.problems, r.problemList, false), ...items(warns, r.warningList, true));
+  msLines.setMarks([...(r.warningList || []).map(p => [p.n, "warn"]), ...(r.problemList || []).map(p => [p.n, "err"])]);
   list.hidden = !r.problems.length && !warns.length;
   st.classList.toggle("warn", r.problems.length > 0);
   st.classList.toggle("ok", !r.problems.length);
@@ -29483,7 +29667,7 @@ function importMusicXml(name, text) {
   catch (e) { reportError(T("xml.crashed", { msg: e.message })); return; }
   if (r.problems.length) {
     const list = $("msProblems");
-    list.replaceChildren(...r.problems.map(p => { const li = document.createElement("li"); li.textContent = p; return li; }));
+    list.replaceChildren(...r.problems.map(p => msProblemItem(p)));
     list.hidden = false;
     msSay(T("xml.refused", { name }), "warn");
     return;
@@ -29501,7 +29685,7 @@ function importMusicXml(name, text) {
 // v0.271: an ABC file: every tune in it converted and added; a tune that can't be converted
 // isn't, and its reasons are listed under the box (each copies when tapped), with its title
 function abcProblemItems(list) {
-  return list.flatMap(x => x.r.problems.map(p => { const li = document.createElement("li"); li.textContent = T("abc.tuneProblem", { tune: x.r.title || T("abc.tuneLabel", { line: x.first }), problem: p }); return li; }));
+  return list.flatMap(x => x.r.problems.map(p => msProblemItem(T("abc.tuneProblem", { tune: x.r.title || T("abc.tuneLabel", { line: x.first }), problem: p }))));
 }
 function importAbc(name, text) {
   if (!msOkToLeave()) return;
@@ -29544,7 +29728,7 @@ function abcPasted(box, start, end, decoded) {
   const list = $("msProblems");
   if (!first || first.r.problems.length) {
     const ps = first ? first.r.problems : [T("abc.noTune")];
-    list.replaceChildren(...ps.map(p => { const li = document.createElement("li"); li.textContent = p; return li; }));
+    list.replaceChildren(...ps.map(p => msProblemItem(p)));
     list.hidden = false;
     msSay(lead + T("abc.pasteRefused"), "warn");
     return;
@@ -29573,7 +29757,7 @@ function refuseImports(texts) {
   delete st.dataset.refused;
   if (!out.length) return out;
   const list = $("msProblems");
-  list.replaceChildren(...lines.map(p => { const li = document.createElement("li"); li.textContent = p; return li; }));
+  list.replaceChildren(...lines.map(p => msProblemItem(p)));
   list.hidden = false;
   st.dataset.refused = T("mysongs.importRefused", { titles: titles.join(", ") });
   msSay(st.dataset.refused, "warn");
@@ -30583,6 +30767,7 @@ function abcTempo(value, unit) {
 // or null when it isn't a chord the app can read.
 function abcChordName(t) {
   const s = t.trim().replace(/^\((.*)\)$/, "$1").trim();
+  if (NO_CHORD_RE.test(s)) return NO_CHORD_NAME;         // v0.349: "N.C." (before, refused as a chord it couldn't read)
   const m = /^([A-G][#b♯♭]?)([^/]*)(?:\/([A-G][#b♯♭]?))?$/.exec(s);
   if (!m) return null;
   const kind = m[2].replace(/^aug$/, "+").replace(/^M7$/, "maj7").replace(/^Δ7?$/, "maj7").replace(/^min/, "m").replace(/^-(?=$|\d)/, "m");
@@ -31059,12 +31244,12 @@ function abcTunesToSongTexts(text, fileName) {
     return { r, first: t.first };
   });
 }
-// A <harmony>'s chord name in letters ("B♭m7", "F/C"); "" for no chord (N.C.),
-// null if it can't be read.
+// A <harmony>'s chord name in letters ("B♭m7", "F/C"); "N.C." for no chord (v0.349; before, it was
+// left out, so the chord before it seemed to go on), null if it can't be read.
 function xmlHarmonyName(h) {
   const k = [...h.children].find(c => c.nodeName === "kind");
   const kind = k ? k.textContent.trim() : "";
-  if (kind === "none") return "";
+  if (kind === "none") return NO_CHORD_NAME;
   if (!(kind in XML_KINDS)) return null;
   const acc = a => ({ "-1": "♭", "0": "", "1": "♯", "": "" })[String(a || "").trim()];
   const one = (el, n) => { const c = el && [...el.children].find(x => x.nodeName === n); return c ? c.textContent.trim() : ""; };
@@ -31253,6 +31438,7 @@ function copyBuiltInSong() {
   }
   msSay(T("mysongs.copiedBuiltIn", { song: SONG.title, title: a.title }), "ok");
 }
+const msLines = makeLineNumbers($("msText"), $("msGutter"));        // v0.349: before the box's other helpers set its text
 const songUndo = makeUndo($("msText"), $("msUndo"), $("msRedo"));
 fixEncodedPaste($("msText"), msSay, { wants: isAbcText, after: abcPasted });     // v0.266; ABC v0.271
 const songClear = addClearButton($("msText"), $("msClear"), songUndo, () => msSay(T("mysongs.cleared")));     // v0.268
@@ -31278,6 +31464,8 @@ $("msImport").addEventListener("change", e => { if (e.target.files[0]) importMyS
 $("msProblems").addEventListener("click", async e => {
   const li = e.target.closest("li");
   if (!li) return;
+  // v0.349: a message about a line goes to it; its Copy button (and any other message) copies it
+  if (li.dataset.line && !e.target.closest(".ms-copy")) { if (!msLines.goTo(+li.dataset.line)) msSay(T("mysongs.lineGone", { n: li.dataset.line }), "warn"); return; }
   if (await copyText(li.textContent)) { li.classList.add("copied"); $("msStatus").textContent = T("mysongs.copied"); }
 });
 // the box opens on the open song if it's one of mine, else my first song
