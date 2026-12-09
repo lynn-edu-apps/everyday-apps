@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.346</title>
+<title>Melodies by Ear v0.348</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1733,7 +1733,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.346</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.348</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -4184,7 +4184,7 @@ const STRINGS = {
     "markMid": "“{tok}” is in the middle of the line. Repeat signs (|: and :|), endings and jumps go at the start or the end of a notes line, so start a new line there.",
     "markAtEnd": "“{tok}” goes at the end of a notes line.",
     "markAtStart": "“{tok}” goes at the start of a notes line.",
-    "markUnknown": "can’t read the mark “{tok}”. Repeats and jumps are written |: and :| (repeat signs), [1] [2] (endings), [Segno], [Coda], [To Coda], [Fine], [D.C.] and [D.S.] (also with al Fine or al Coda).",
+    "markUnknown": "can’t read the mark “{tok}”. Repeats and jumps are written |: and :| (repeat signs), [1] [2] (endings), [Segno], [Coda], [To Coda], [Fine], [D.C.] and [D.S.] (also with al Fine or al Coda, and with “with repeat”, as in [D.S. al Coda, with repeat]).",
     "markTwice": "“{tok}” comes twice. A verse or chorus can have only one.",
     "markBackTwice": "this :| goes back to the same place as the one before it. Put |: at the start of the line where this repeat begins.",
     "endingNoRepeat": "ending {tok} has no :| to go back from. The last line of a 1st ending ends with :|.",
@@ -4194,6 +4194,9 @@ const STRINGS = {
     "jumpNeedsFine": "“{tok}” needs a [Fine] at the end of a line in the same verse or chorus.",
     "jumpNeedsCoda": "“{tok}” needs a [To Coda] at the end of one line and a [Coda] at the start of another, in the same verse or chorus.",
     "codaNoTo": "[Coda] needs a [To Coda] to jump from.",
+    "leadInEnding": "“{tok}” goes at the very start of the line: an ending starts with its own first note, so notes that lead into it belong at the end of the line before.",
+    "twoPickups": "this line has a pickup on each side of “{tok}”: keep one. Before the mark, it’s sung every time the song comes to this line; after it, only when the song comes to it from the line above.",
+    "jumpNoRepeat": "“{tok}” says “with repeat”, but there’s no repeat (:|) between where it jumps to and the jump, so there’s nothing to take again.",
     "markNoJump": "“{tok}” does nothing without a D.C. or D.S. in the same verse or chorus.",
     "markLoop": "the repeats and jumps never come to an end.",
     "laterMarks": "a later verse or chorus follows the repeats and jumps of verse 1 (or of the first chorus). Leave the marks off this line, or make them the same.",
@@ -17972,9 +17975,19 @@ function wordsRow(line) {
 //     repeat starts with this line);
 //   at the end: ":|" (":|:" also starts a repeat with the next line), [Fine],
 //     [To Coda], [D.C.], [D.C. al Fine], [D.C. al Coda], [D.S.], [D.S. al Fine],
-//     [D.S. al Coda] (any case, with or without the dots).
+//     [D.S. al Coda] (any case, with or without the dots); a D.C. or D.S. may add
+//     "with repeat" (v0.347: [D.S. al Coda, with repeat], also "(with repeat)"):
+//     after the jump, repeats are taken again (see playOrder).
 // Marks sit only at the start or the end of a line, so every line is played
-// whole and keeps its own words. Words for the 2nd, 3rd... time a line is
+// whole and keeps its own words.
+// v0.348 (Lynn, chat #67): [Segno], [Coda] and "|:" may also come right after the
+// line's pickup, where sheet music prints them: "(so:2 so:2) [Segno] |: do:4 …".
+// Then the pickup is sung only when the song comes to the line in order (its
+// start, or from the line above); a repeat, D.S. or To Coda that lands on that
+// mark comes in after the pickup, and the line that goes back carries its own
+// lead-in notes at its end, as printed. marks.leadIn: { start, segno, coda },
+// the marks that came after the pickup. Before the pickup, as before: the
+// pickup is sung every time. Words for the 2nd, 3rd... time a line is
 // played: a words line starting "[2]", "[3]"...
 const MARK_AT_START = { segno: "segno", coda: "coda" };
 const MARK_AT_END = { fine: "fine", tocoda: "toCoda", dc: "dc", dcalfine: "dc", dcalcoda: "dc", ds: "ds", dsalfine: "ds", dsalcoda: "ds" };
@@ -17983,34 +17996,59 @@ const PASS_WORDS_RE = /^\[(\d+)\]\s*(.*)$/;
 // a notes line: starts with "|" or a pickup, perhaps after marks in brackets
 const NOTES_LINE_RE = /^[|(]|^(\[[^\]]*\]\s*)+(\||\(\s*[a-z]+[',]*:)/i;
 const markKey = text => text.toLowerCase().replace(/[.\s]/g, "");
+// v0.347: "with repeat" after a D.C. or D.S. mark's key (", with repeat", "(with repeat)", "with repeats")
+const WITH_REPEAT_KEY_RE = /[,(]?withrepeats?\)?$/;
+const withRepeatOf = k => { const wr = WITH_REPEAT_KEY_RE.test(k) && k.replace(WITH_REPEAT_KEY_RE, "") !== "";
+  return { wr, k: wr ? k.replace(WITH_REPEAT_KEY_RE, "") : k }; };
+const isJumpKey = k => MARK_AT_END[k] === "dc" || MARK_AT_END[k] === "ds";
 // Takes the marks off a notes line: { m: the notes alone, marks, problems: [{ key, vars }] }.
 // marks: { start, end, startNext, ending: [numbers], segno, coda, fine, toCoda,
 // jump: { to: "dc" | "ds", al: null | "fine" | "coda" }, jumpTok }
 function readRepeatMarks(line) {
-  let rest = line.trim(), mm;
+  let rest = line.trim(), mm, lead = null;
   const marks = {}, problems = [];
   const put = (key, tok) => { if (marks[key]) problems.push({ key: "mysongs.markTwice", vars: { tok } }); marks[key] = true; };
-  while ((mm = /^\[([^\]]*)\]\s*/.exec(rest))) {
-    const k = markKey(mm[1]), tok = mm[0].trim();
-    if (ENDING_RE.test(mm[1])) {
-      if (marks.ending) problems.push({ key: "mysongs.markTwice", vars: { tok } });
-      else marks.ending = mm[1].split(",").map(Number);
-    } else if (MARK_AT_START[k]) put(MARK_AT_START[k], tok);
-    else problems.push({ key: MARK_AT_END[k] ? "mysongs.markAtEnd" : "mysongs.markUnknown", vars: { tok } });
-    rest = rest.slice(mm[0].length);
-  }
-  if (rest.startsWith("|:")) {           // "|: do", "|: | do" and "|: (so,:1) | do" all start a repeat with this line
-    marks.start = true;
-    rest = rest.slice(2).replace(/^\s*\|/, "").trim();
-    if (!rest.startsWith("(")) rest = "| " + rest;
+  const startMarks = afterPickup => {
+    const had = { segno: !!marks.segno, coda: !!marks.coda, start: !!marks.start };
+    while ((mm = /^\[([^\]]*)\]\s*/.exec(rest))) {
+      const k = markKey(mm[1]), tok = mm[0].trim();
+      if (ENDING_RE.test(mm[1])) {
+        if (afterPickup) problems.push({ key: "mysongs.leadInEnding", vars: { tok } });
+        else if (marks.ending) problems.push({ key: "mysongs.markTwice", vars: { tok } });
+        else marks.ending = mm[1].split(",").map(Number);
+      } else if (MARK_AT_START[k]) put(MARK_AT_START[k], tok);
+      else { const w = withRepeatOf(k);
+        problems.push({ key: MARK_AT_END[k] || (w.wr && isJumpKey(w.k)) ? "mysongs.markAtEnd" : "mysongs.markUnknown", vars: { tok } }); }
+      rest = rest.slice(mm[0].length);
+    }
+    if (rest.startsWith("|:")) {           // "|: do", "|: | do" and "|: (so,:1) | do" all start a repeat with this line
+      if (marks.start) problems.push({ key: "mysongs.markTwice", vars: { tok: "|:" } });
+      marks.start = true;
+      rest = rest.slice(2).replace(/^\s*\|/, "").trim();
+      if (!rest.startsWith("(")) rest = "| " + rest;
+      else if (afterPickup) problems.push({ key: "mysongs.twoPickups", vars: { tok: "|:" } });
+    }
+    if (afterPickup) {                    // v0.348: the marks that came after the pickup
+      const li = {};
+      for (const k of ["segno", "coda", "start"]) if (marks[k] && !had[k]) li[k] = true;
+      if (Object.keys(li).length) marks.leadIn = li;
+    }
+  };
+  startMarks(false);
+  const pk = /^\(([^)]*)\)\s*(?=\[|\|:)/.exec(rest);         // v0.348: a pickup, then marks
+  if (pk) {
+    lead = pk[0].trim(); rest = rest.slice(pk[0].length);
+    startMarks(true);
+    if (!rest.startsWith("|") && !rest.startsWith("(")) rest = "| " + rest;
+    rest = lead + " " + rest;
   }
   for (;;) {
     if ((mm = /\s*\[([^\]]*)\]$/.exec(rest))) {
-      const k = markKey(mm[1]), tok = mm[0].trim();
-      if (k === "fine" || k === "tocoda") put(MARK_AT_END[k], tok);
-      else if (MARK_AT_END[k]) {
+      const k0 = markKey(mm[1]), tok = mm[0].trim(), { wr, k } = withRepeatOf(k0);
+      if (!wr && (k === "fine" || k === "tocoda")) put(MARK_AT_END[k], tok);
+      else if (isJumpKey(k)) {
         if (marks.jump) problems.push({ key: "mysongs.markTwice", vars: { tok } });
-        else { marks.jump = { to: MARK_AT_END[k], al: k.endsWith("alfine") ? "fine" : k.endsWith("alcoda") ? "coda" : null }; marks.jumpTok = tok; }
+        else { marks.jump = { to: MARK_AT_END[k], al: k.endsWith("alfine") ? "fine" : k.endsWith("alcoda") ? "coda" : null, ...(wr ? { withRepeat: true } : {}) }; marks.jumpTok = tok; }
       } else problems.push({ key: MARK_AT_START[k] || ENDING_RE.test(mm[1]) ? "mysongs.markAtStart" : "mysongs.markUnknown", vars: { tok } });
       rest = rest.slice(0, mm.index);
       continue;
@@ -18027,6 +18065,16 @@ function readRepeatMarks(line) {
   if (mid) problems.push({ key: "mysongs.markMid", vars: { tok: mid[0] } });
   return { m: rest.trim(), marks, problems };
 }
+// v0.348: a notes line's pickup (the "(…)" before its first bar): { rest: the line without it,
+// n: its notes and rests, notes: its notes }, or null. One place for "the line sung without
+// its pickup" (the melody, its places and chords, and a harmony part's line).
+function linePickupOf(m) {
+  const pm = /^\s*\(([^)]*)\)\s*/.exec(m || "");
+  if (!pm) return null;
+  const toks = pm[1].trim().split(/\s+/).filter(Boolean);
+  return { rest: m.slice(pm[0].length), n: toks.length, notes: toks.filter(t => !/^r:/i.test(t)).length };
+}
+const withoutPickup = m => { const lp = linePickupOf(m); return lp ? lp.rest : m; };
 // The order a verse's (or a chorus's) lines are played in, from their marks
 // (one entry per line, as readRepeatMarks gives them). The one place that
 // works out repeats, endings and jumps (caveat 3). Returns
@@ -18038,7 +18086,17 @@ function readRepeatMarks(line) {
 // number; after a D.C. or D.S. repeats aren't taken again and the last ending
 // is played; a Fine ends the song and a To Coda jumps to the Coda only after
 // the jump.
+// v0.347, "with repeat" on the D.C. or D.S. (Lynn, chat #67: Sleigh Ride's "D.S. al
+// Coda (with repeat)"): after the jump repeats are taken again, and the times through
+// go on counting. A repeat played more than twice in all (endings up to 3 or 4) is
+// split: the first half of its times before the jump (2 of 4), the rest after (3 and
+// 4), so endings [1,3] and [2,4] work as printed; a repeat played twice is played
+// twice again after the jump (times 1 and 2 again, for the endings; its words go by
+// how many times each line has been played, [3] and [4]).
 // opt.skip (v0.164): each repeated part once, with the last ending; jumps are still followed.
+// v0.348: an entry the song lands on by going back or jumping has landed: true (so the line
+// before it may end with lead-in notes), and noPickup: true when the mark it landed on came
+// after the line's pickup (marks.leadIn): that time the pickup isn't sung.
 function playOrder(marks, opt = {}) {
   const n = marks.length, problems = [], order = [], skip = !!opt.skip;
   const bad = (i, key, vars) => problems.push({ i, key, vars: vars || {} });
@@ -18075,17 +18133,24 @@ function playOrder(marks, opt = {}) {
     if (jp.to === "ds" && !segnos.length) bad(j, "mysongs.jumpNeedsSegno", { tok });
     if (jp.al === "fine" && !fines.length) bad(j, "mysongs.jumpNeedsFine", { tok });
     if (jp.al === "coda" && !(toCodas.length && codas.length)) bad(j, "mysongs.jumpNeedsCoda", { tok });
+    if (jp.withRepeat) {                            // v0.347: something to take again, between where it lands and the jump
+      const to = jp.to === "dc" ? 0 : segnos.length ? segnos[0] : null;
+      if (to !== null && !marks.slice(to, j + 1).some(mk => mk.end)) bad(j, "mysongs.jumpNoRepeat", { tok });
+    }
   } else for (const [list, tok] of [[segnos, "[Segno]"], [fines, "[Fine]"], [toCodas, "[To Coda]"]]) if (list.length) bad(list[0], "mysongs.markNoJump", { tok });
   if (jumps.length && toCodas.length && !codas.length) bad(toCodas[0], "mysongs.jumpNeedsCoda", { tok: "[To Coda]" });
   if (codas.length && !toCodas.length) bad(codas[0], "mysongs.codaNoTo");
   if (problems.length) return { order, problems };
   const pass = {}, times = marks.map(() => 0);
-  let i = 0, jumped = false, steps = 0;
+  const withRep = !!(jumps.length && marks[jumps[0]].jump.withRepeat);
+  // v0.347: how many times a repeat is played before the jump (all of them, unless "with repeat" splits them)
+  const beforeJump = r => { const t = total[r] || 2; return withRep && t > 2 ? Math.ceil(t / 2) : t; };
+  let i = 0, jumped = false, steps = 0, land = null;          // land: how the song came to line i ("start", "segno", "coda", "dc"), or in order
   while (i < n) {
     if (++steps > 50 * n + 100) { bad(i, "mysongs.markLoop"); return { order: [], problems }; }
     const mk = marks[i], r = backTo[i], p = pass[r] || 1;
     if (mk.ending) {
-      const want = jumped || skip ? (total[r] || p) : p;
+      const want = (jumped && !withRep) || skip ? (total[r] || p) : p;
       if (!mk.ending.includes(want)) {              // on to the ending for this time
         let k = i + 1;
         while (k < n && !starts[k] && !(marks[k].ending && marks[k].ending.includes(want))) k++;
@@ -18093,11 +18158,18 @@ function playOrder(marks, opt = {}) {
         i = k; continue;
       }
     }
-    order.push({ i, time: ++times[i], ending: mk.ending || null, after: jumped || null });
-    if (mk.end && !jumped && !skip && p < (total[r] || 2)) { pass[r] = p + 1; i = r; continue; }
+    order.push({ i, time: ++times[i], ending: mk.ending || null, after: jumped || null,
+      ...(land ? { landed: true } : {}), ...(land && mk.leadIn && mk.leadIn[land] ? { noPickup: true } : {}) });
+    land = null;
+    const goesTo = skip ? 0 : !jumped ? beforeJump(r) : withRep ? (total[r] || 2) : 0;
+    if (mk.end && p < goesTo) { pass[r] = p + 1; i = r; land = "start"; continue; }
     if (jumped && mk.fine) break;
-    if (jumped && mk.toCoda) { i = codas[0]; continue; }
-    if (mk.jump && !jumped) { jumped = mk.jump.to; i = mk.jump.to === "dc" ? 0 : segnos[0]; continue; }
+    if (jumped && mk.toCoda) { i = codas[0]; land = "coda"; continue; }
+    if (mk.jump && !jumped) {
+      jumped = mk.jump.to; i = mk.jump.to === "dc" ? 0 : segnos[0]; land = mk.jump.to === "dc" ? "dc" : "segno";
+      if (withRep) for (const r2 of Object.keys(total)) pass[r2] = total[r2] > 2 ? beforeJump(r2) + 1 : 1;
+      continue;
+    }
     i++;
   }
   return { order, problems };
@@ -18371,8 +18443,17 @@ function readMySong(text, id, opt = {}) {
     sec.rows = po.order.map(o => {
       const r = src[o.i], w = (r.passes && r.passes[o.time]) || (r.words != null || r.whole ? r : null);
       const out = { ...r, src: o.i, ...(written ? { line: o.i } : {}), time: o.time, ending: o.ending, afterJump: o.after,
-        words: w ? w.words : null, whole: w ? !!w.whole : false, meaning: w ? w.meaning : undefined, wn: w ? w.wn : r.wn };
+        words: w ? w.words : null, whole: w ? !!w.whole : false, meaning: w ? w.meaning : undefined, wn: w ? w.wn : r.wn,
+        ...(o.landed ? { landed: true } : {}) };
       if (!w && r.passes) out.missingPass = o.time;
+      const lp = o.noPickup && r.m ? linePickupOf(r.m) : null;
+      if (lp) {          // v0.348: this time the pickup isn't sung: the line, its places and its chords without it
+        const noPre = t => t.includes("|") ? t.slice(t.indexOf("|")) : t;
+        Object.assign(out, { m: lp.rest, noPickup: true, _items: undefined, _ok: undefined,
+          at: r.at ? r.at.slice(lp.n) : r.at,
+          chords: r.chords && Object.fromEntries(Object.entries(r.chords).map(([k, c]) => [k, { ...c, text: noPre(c.text) }])),
+          frets: r.frets && { ...r.frets, text: r.frets.text.includes("|") ? noPre(r.frets.text) : r.frets.text.trim().split(/\s+/).filter(Boolean).slice(lp.notes).join(" ") } });
+      }
       return out;
     });
     sec.parts = sec.parts.map(p => ({ ...p, k: Math.max(0, sec.rows.findIndex(r => r.src === p.k)) }));
@@ -18444,7 +18525,7 @@ function readMySong(text, id, opt = {}) {
     const later = (secs, lines) => secs.forEach(sec => sec.rows.forEach(r => {
       const pl = lines[r.src];
       if (r.borrowed || !r.m || !pl || !pl.ok || !readable(r)) return;
-      if (JSON.stringify(barLengths(itemsOf(r))) !== JSON.stringify(barLengths(parse(pl.m)))) say(r.n, "mysongs.partLaterNotes", { label: sec.label, name });
+      if (JSON.stringify(barLengths(itemsOf(r))) !== JSON.stringify(barLengths(parse(r.noPickup ? withoutPickup(pl.m) : pl.m)))) say(r.n, "mysongs.partLaterNotes", { label: sec.label, name });
     }));
     later(verses.slice(1), p.verse);
     later(choruses.slice(1), p.chorus);
@@ -18504,6 +18585,7 @@ function readMySong(text, id, opt = {}) {
     for (let j = 0; j < order.length; j++) {
       const a = order[j], b = order[j + 1];
       if (!a.m || !readable(a)) continue;
+      if (b && b.landed) continue;          // v0.348: a line that goes back (or jumps) ends with its own lead-in, as printed
       const pe = pickupAtEnd(itemsOf(a), a.whole ? null : a.words, b && b.m && readable(b) ? itemsOf(b) : null, meter.perBar);
       if (!pe) continue;
       if (pe.kind === "sure") sayBlock(a.wn, "mysongs.pickupBefore", pe);
@@ -18598,8 +18680,8 @@ function readMySong(text, id, opt = {}) {
   if (songComments.length || Object.keys(lineComments).length) song.comments = { song: songComments, lines: lineComments };     // v0.324
   // v0.235: harmony parts, each line beside the melody's line as played
   if (voiceParts.length) song.voiceParts = voiceParts.map(p => ({ name: p.name,
-    verses: Object.fromEntries(verses.map((sec, i) => [i + 1, sec.rows.map(r => p.verse[r.src].m)])),
-    chorus: choruses.length ? choruses[0].rows.map(r => p.chorus[r.src].m) : [] }));
+    verses: Object.fromEntries(verses.map((sec, i) => [i + 1, sec.rows.map(r => r.noPickup ? withoutPickup(p.verse[r.src].m) : p.verse[r.src].m)])),
+    chorus: choruses.length ? choruses[0].rows.map(r => r.noPickup ? withoutPickup(p.chorus[r.src].m) : p.chorus[r.src].m) : [] }));
   // the chords, per bar of the whole song as played (each verse, then its
   // chorus): { bars: { bar number: "tok tok@4" } }. A line with no Chords line
   // uses verse 1's (or the first chorus's) line in the same place when it has
@@ -29875,7 +29957,19 @@ function relineAtPhrases(lines, o) {
   return moved;
 }
 // Jumps written as words over the music (v0.165): "D.C. al Fine", "DS", "Fine", "To Coda", "Coda"
-const XML_JUMP_RE = /^(?:(d\.?\s*[cs]\.?)(?:\s*al\s*(fine|coda))?|(fine)|(to\s*coda)|(coda))\.?$/i;         // a line with no phrase end breaks after this many eighths' worth of bars
+const XML_JUMP_RE = /^(?:(d\.?\s*[cs]\.?)(?:\s*al\s*(fine|coda))?|(fine)|(to\s*coda)|(coda))\.?$/i;
+// v0.347: "with repeat" after a jump's words ("D.S. al Coda (with repeat)", "…, with repeat"), or alone
+// on its own line under it ("(with repeat)"); one rule for MusicXML words and ABC annotations
+const WITH_REPEAT_RE = /\s*[,(]?\s*with\s+repeats?\s*\)?\.?$/i;
+function jumpWithRepeat(raw) {
+  const jm = XML_JUMP_RE.exec(raw);
+  if (jm) return { jm, withRepeat: false, alone: false };
+  if (!WITH_REPEAT_RE.test(raw)) return null;
+  const rest = raw.replace(WITH_REPEAT_RE, "").trim();
+  if (!rest) return { jm: null, withRepeat: true, alone: true };
+  const jm2 = XML_JUMP_RE.exec(rest);
+  return jm2 && jm2[1] ? { jm: jm2, withRepeat: true, alone: false } : null;
+}         // a line with no phrase end breaks after this many eighths' worth of bars
 const XML_SMALL_WORDS = new Set(["a", "an", "and", "as", "at", "but", "by", "for", "from", "in", "into", "nor", "o'er", "of", "on", "or", "the", "to", "with"]);
 const SOLFEGE = ["do", "re", "mi", "fa", "so", "la", "ti"];
 const RAISED_SYL = { do: "di", re: "ri", fa: "fi", so: "si", la: "li" };
@@ -29933,6 +30027,7 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
   // ---- read every bar: notes, chords, words written as text ----
   let divisions = 0, fifths = null, mode = "major", timeLabel = null;
   let firstVoice = null;
+  let repeatAfterJump = false;                       // v0.347: a repeat taken again after the D.C. or D.S.
   const notes = [], chords = [], others = [], measures = [];
   let pos = 0;                                       // eighths from the start of the song
   kids(parts[0], "measure").forEach((meas, mi) => {
@@ -30015,7 +30110,9 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
           for (const w of el.getElementsByTagName("words")) {
             const raw = w.textContent.trim();
             if (!raw) continue;
-            const jm = XML_JUMP_RE.exec(raw);
+            const jw = jumpWithRepeat(raw), jm = jw && jw.jm;
+            if (jw && jw.withRepeat) repeatAfterJump = true;                         // v0.347
+            if (jw && jw.alone) continue;
             if (jm) {
               if (jm[1]) mk.jumpWords = { to: /c/i.test(jm[1].replace(/^d/i, "")) ? "dc" : "ds", al: jm[2] ? jm[2].toLowerCase() : null };
               else if (jm[3]) mk.fine = true;
@@ -30033,6 +30130,7 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
         case "barline": {
           const rp = kid(el, "repeat"), en = kid(el, "ending");
           if (rp) mk[rp.getAttribute("direction") === "forward" ? "fwd" : "back"] = true;
+          if (rp && rp.getAttribute("after-jump") === "yes") repeatAfterJump = true;     // v0.347
           if (en && en.getAttribute("type") === "start") {
             const nums = (en.getAttribute("number") || "").match(/\d+/g);
             if (nums) mk.ending = nums.map(Number); else fail("endings", { bar });
@@ -30108,7 +30206,7 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
   const pickup = measures.length && measures[0].len < perBar - 1e-6 ? measures[0].len : 0;
   // ---- repeats, endings and jumps (v0.165) ----
   const MK = measures.map(m => m.mk);
-  MK.forEach(mk => { if (mk.jumpWords || mk.jumpSound) mk.jump = mk.jumpWords || { to: mk.jumpSound, al: null }; });
+  MK.forEach(mk => { if (mk.jumpWords || mk.jumpSound) mk.jump = { ...(mk.jumpWords || { to: mk.jumpSound, al: null }), ...(repeatAfterJump ? { withRepeat: true } : {}) }; });
   // the whole song repeated with no endings means "the next verse" (Lynn, 2026-11-22: Adeste Fideles)
   const backs = MK.map((mk, i) => mk.back ? i : -1).filter(i => i >= 0);
   const fwds = MK.map((mk, i) => mk.fwd ? i : -1).filter(i => i >= 0);
@@ -30196,7 +30294,7 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
   const markText = mk => ({
     pre: [mk.segno ? "[Segno]" : "", mk.coda ? "[Coda]" : "", mk.ending ? `[${mk.ending.join(",")}]` : ""].filter(Boolean).join(" "),
     post: [mk.end ? ":|" : "", mk.fine ? "[Fine]" : "", mk.toCoda ? "[To Coda]" : "",
-      mk.jump ? `[${mk.jump.to === "dc" ? "D.C." : "D.S."}${mk.jump.al ? " al " + (mk.jump.al === "fine" ? "Fine" : "Coda") : ""}]` : ""].filter(Boolean).join(" ")
+      mk.jump ? `[${mk.jump.to === "dc" ? "D.C." : "D.S."}${mk.jump.al ? " al " + (mk.jump.al === "fine" ? "Fine" : "Coda") : ""}${mk.jump.withRepeat ? ", with repeat" : ""}]` : ""].filter(Boolean).join(" ")
   });
   lineMarks.forEach(mk => { if (mk.jump) mk.jumpTok = markText(mk).post.match(/\[D\.[CS]\.[^\]]*\]/)[0]; });
   // Going back (or jumping) to a line that starts with a pickup: the bar before must make room
@@ -30497,9 +30595,10 @@ function abcJump(text) {
   if (/^segno$/i.test(t)) return { kind: "segno" };
   if (/^dacapo$/i.test(t)) return { kind: "jump", words: "D.C." };
   if (/^dacoda$/i.test(t)) return { kind: "tocoda" };
-  const jm = XML_JUMP_RE.exec(t.replace(/^(d\.?\s*[cs]\.?)\s*al(fine|coda)$/i, "$1 al $2"));
+  const jw = jumpWithRepeat(t.replace(/^(d\.?\s*[cs]\.?)\s*al(fine|coda)\b/i, "$1 al $2")), jm = jw && jw.jm;
+  if (jw && jw.alone) return { kind: "jump", words: "(with repeat)", alone: true };
   if (!jm) return null;
-  if (jm[1]) return { kind: "jump", words: (/c/i.test(jm[1].replace(/^d/i, "")) ? "D.C." : "D.S.") + (jm[2] ? " al " + (jm[2].toLowerCase() === "fine" ? "Fine" : "Coda") : "") };
+  if (jm[1]) return { kind: "jump", words: (/c/i.test(jm[1].replace(/^d/i, "")) ? "D.C." : "D.S.") + (jm[2] ? " al " + (jm[2].toLowerCase() === "fine" ? "Fine" : "Coda") : "") + (jw.withRepeat ? ", with repeat" : "") };
   return { kind: jm[3] ? "fine" : jm[4] ? "tocoda" : "coda" };
 }
 
