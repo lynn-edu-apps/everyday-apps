@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.351</title>
+<title>Melodies by Ear v0.352</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1047,17 +1047,21 @@
     background: var(--card); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; vertical-align: 1px; }
   .ms-copy::before { content: attr(aria-label); }
   /* v0.349: line numbers beside a text box (makeLineNumbers): one number for each line of the text,
-     level with the line's first row when it wraps */
-  .ln-box { display: flex; align-items: flex-start; }
-  .ln-box > textarea { flex: 1; min-width: 0; }
-  .ln-gutter { flex: none; position: relative; overflow: hidden; font-family: ui-monospace, Menlo, Consolas, monospace;
+     level with the line's first row when it wraps. v0.352: the frame (.ln-box) scrolls the numbers and the
+     text together, and carries the border; the box inside is as tall as its text and never scrolls itself */
+  .ln-box { position: relative; display: flex; align-items: flex-start; height: calc(16 * 1.4 * .85rem + 22px); min-height: 6em;
+    overflow-y: auto; scrollbar-gutter: stable; resize: vertical; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+  .ln-box:focus-within { outline: 2px solid var(--teal); outline-offset: -2px; }
+  .ln-box > textarea { flex: 1; min-width: 0; min-height: 100%; overflow: hidden; resize: none; border: 0; border-radius: 0; background: transparent; outline: none; }
+  .ln-gutter { flex: none; align-self: stretch; position: relative; font-family: ui-monospace, Menlo, Consolas, monospace;
     font-size: .68rem; color: var(--muted); text-align: right; user-select: none; -webkit-user-select: none; }
   .ln-nums { position: absolute; left: 0; right: 5px; top: 0; }
   .ln-nums span { position: absolute; right: 0; white-space: nowrap; }
   .ln-nums span.ln-warn { color: var(--ink); font-style: italic; }
   .ln-nums span.ln-err { color: var(--warn); font-weight: 700; }
   .ln-nums span.ln-here { color: #fff; background: var(--teal); border-radius: 3px; padding: 0 2px; font-style: normal; }
-  .ln-mirror { position: absolute; left: -10000px; top: 0; visibility: hidden; pointer-events: none; }
+  .ln-probe { position: absolute; left: -10000px; top: 0; visibility: hidden; pointer-events: none; height: 0; min-height: 0; overflow: hidden;
+    border: 0; resize: none; box-sizing: content-box; }
   .undo-btns { display: flex; gap: 8px; margin: 6px 0 4px; }
   .undo-btns button:disabled { opacity: .45; }
   .settings label.fname-label { margin-top: 10px; }
@@ -1751,7 +1755,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.351</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.352</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -1819,7 +1823,7 @@
         <button class="chipbtn" id="msRedo" data-s="ui.redo"></button>
         <button class="chipbtn" id="msClear" data-s="ui.clear"></button>   <!-- v0.268 -->
       </div>
-      <div class="ln-box"><div class="ln-gutter" id="msGutter" aria-hidden="true"></div><textarea id="msText" rows="16" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div>   <!-- v0.349: line numbers -->
+      <div class="ln-box" id="msFrame"><div class="ln-gutter" id="msGutter" aria-hidden="true"></div><textarea id="msText" rows="16" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div>   <!-- v0.349: line numbers -->
       <div class="mine-btns">
         <button class="chipbtn" id="msCheck" data-s="mysongs.check"></button>
         <button class="chipbtn" id="msSave" data-s="ui.save"></button>
@@ -27679,79 +27683,123 @@ function addClearButton(box, btn, undo, say) {
   box.addEventListener("input", render);
   return { render };
 }
-// ---------- Line numbers for a text box (v0.349) ----------
+// ---------- Line numbers for a text box (v0.349; v0.352) ----------
 // A general component (Lynn, chat #67: Check named 18 lines by number, with no way to find
-// them). gutter: an element just left of the box (.ln-gutter, in a .ln-box with it). One
-// number for each line of the text, level with the line's first row when the box wraps it:
-// each line's place is measured in a hidden copy of the box's text, with the same font and
-// width. The numbers move with the box's scrolling. setMarks([[n, "err" | "warn"]]) marks
-// lines (Check's mistakes and warnings) until the text changes; goTo(n) selects line n,
-// scrolls the box to it and marks its number; false when the text has no line n.
-// Every way the text changes is caught: typing (input), and the app setting box.value
-// (Undo, a song shown, a paste converted), through a value property on the box itself.
-function makeLineNumbers(box, gutter) {
-  const nums = document.createElement("div"), mirror = document.createElement("div");
-  nums.className = "ln-nums"; mirror.className = "ln-mirror"; mirror.setAttribute("aria-hidden", "true");
-  gutter.replaceChildren(nums); document.body.append(mirror);
-  let tops = [], marks = new Map(), marksFor = null, here = 0, queued = false, built = "";
-  const linesOf = () => normalizeBreaks(box.value).split("\n");
-  const COPY_STYLE = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "lineHeight", "letterSpacing", "wordSpacing", "tabSize", "whiteSpace", "overflowWrap", "wordBreak", "textTransform"];
-  const sync = () => { nums.style.transform = `translateY(${-box.scrollTop}px)`; };
+// them). frame: a scrolling .ln-box holding gutter (.ln-gutter) and the box, side by side. One
+// number for each line of the text, level with the line's first row when the box wraps it.
+// v0.352 (Lynn, chat #68, on her iPhone: line 87's number sat beside line 84½, and the numbers
+// lagged and bounced while scrolling): (1) each line is measured in a hidden real text box (a
+// probe) with the box's font, padding and width, so a browser's own way of laying out text
+// boxes (Safari's on the iPhone) applies to both; v0.349–v0.351 measured in a block of text,
+// which Safari wraps differently. Each line's row count is kept until its text, the width or
+// the font changes, so typing measures one line. (2) The box no longer scrolls by itself: it's
+// as tall as its text, and the frame scrolls the numbers and the text together, natively, so
+// nothing follows behind. The caret's row is kept in view in the frame while typing or moving.
+// setMarks([[n, "err" | "warn"]]) marks lines (Check's mistakes and warnings) until the text
+// changes; goTo(n) selects line n, scrolls the frame to it and marks its number; false when the
+// text has no line n. Every way the text changes is caught: typing (input), and the app setting
+// box.value (Undo, a song shown, a paste converted), through a value property on the box itself.
+function makeLineNumbers(box, gutter, frame) {
+  const nums = document.createElement("div"), probe = document.createElement("textarea");
+  nums.className = "ln-nums"; probe.className = "ln-probe";
+  probe.setAttribute("aria-hidden", "true"); probe.tabIndex = -1; probe.readOnly = true;
+  gutter.replaceChildren(nums); document.body.append(probe);
+  let tops = [], rows = [], marks = new Map(), marksFor = null, here = 0, layoutKey = "", base = 0, lineH = 0, firstRow = 0;
+  const cache = new Map();                 // a line's text -> its rows, for the current layoutKey
+  const linesOf = text => normalizeBreaks(text).split("\n");
+  const COPY_STYLE = ["fontFamily", "fontSize", "fontWeight", "fontStyle", "fontVariant", "lineHeight", "letterSpacing", "wordSpacing", "tabSize", "whiteSpace",
+    "overflowWrap", "wordBreak", "textTransform", "textIndent", "paddingTop", "paddingBottom", "paddingLeft", "paddingRight"];
+  const rowsOf = line => {
+    let r = cache.get(line);
+    if (r === undefined) { probe.value = line; r = Math.max(1, Math.round((probe.scrollHeight - base) / lineH) + 1); cache.set(line, r); }
+    return r;
+  };
   const paint = () => {
     [...nums.children].forEach((sp, i) => { sp.className = here === i + 1 ? "ln-here" : marks.has(i + 1) ? "ln-" + marks.get(i + 1) : ""; });
   };
   const measure = () => {
-    queued = false;
     if (marksFor !== null && box.value !== marksFor) { marks = new Map(); marksFor = null; here = 0; }
     const cs = getComputedStyle(box);
     const px = p => parseFloat(cs[p]) || 0;
     const width = box.clientWidth - px("paddingLeft") - px("paddingRight");
-    if (width <= 0) return;          // not shown (a closed panel): measured when it shows (the ResizeObserver)
-    const lines = linesOf(), key = width + "|" + cs.fontSize + "|" + box.value;
-    if (key !== built) {
-      for (const p of COPY_STYLE) mirror.style[p] = cs[p];
-      mirror.style.width = width + "px";
-      mirror.replaceChildren(...lines.map(l => { const d = document.createElement("div"); d.textContent = l + "\u200b"; return d; }));
-      tops = [...mirror.children].map(d => d.offsetTop);
-      const lineH = parseFloat(cs.lineHeight) || (mirror.firstChild ? mirror.firstChild.offsetHeight : 16);
-      mirror.replaceChildren();          // v0.350: emptied again, so the page never holds a hidden copy of the text
-      gutter.style.width = `calc(${String(lines.length).length}ch + 9px)`;
-      nums.style.top = (px("borderTopWidth") + px("paddingTop")) + "px";
-      nums.replaceChildren(...lines.map((_, i) => { const sp = document.createElement("span"); sp.textContent = i + 1; sp.style.top = tops[i] + "px"; sp.style.lineHeight = lineH + "px"; return sp; }));
-      built = key;
+    if (width <= 0) return false;          // not shown (a closed panel): measured when it shows (the ResizeObserver)
+    if (cs.boxSizing !== "border-box") throw new Error("makeLineNumbers: the text box must be sized border-box");
+    const key = width + "|" + COPY_STYLE.map(p => cs[p]).join("|");
+    if (key !== layoutKey) {
+      for (const p of COPY_STYLE) probe.style[p] = cs[p];
+      probe.style.width = width + "px";
+      lineH = parseFloat(cs.lineHeight);
+      if (!(lineH > 0)) throw new Error("makeLineNumbers: the text box needs a line height in pixels, not " + cs.lineHeight);
+      probe.value = ""; base = probe.scrollHeight;       // one empty row, with the padding (and any inset of the browser's own)
+      firstRow = px("borderTopWidth") + px("paddingTop");
+      cache.clear(); layoutKey = key;
     }
-    gutter.style.height = box.offsetHeight + "px";
-    paint(); sync();
+    const lines = linesOf(box.value);
+    rows = lines.map(rowsOf);
+    probe.value = "";
+    tops = []; let y = 0;
+    for (const r of rows) { tops.push(y); y += r * lineH; }
+    // the box as tall as its text: the frame scrolls, not the box (min-height fills the frame)
+    box.style.height = (base + (y - lineH) + px("borderTopWidth") + px("borderBottomWidth")) + "px";
+    if (box.scrollTop) box.scrollTop = 0;
+    if (nums.children.length !== lines.length) {
+      nums.replaceChildren(...lines.map((_, i) => { const sp = document.createElement("span"); sp.textContent = i + 1; return sp; }));
+      gutter.style.width = `calc(${String(lines.length).length}ch + 9px)`;
+    }
+    nums.style.top = firstRow + "px";
+    [...nums.children].forEach((sp, i) => { sp.style.top = tops[i] + "px"; sp.style.lineHeight = lineH + "px"; });
+    paint();
+    return true;
   };
-  const soon = () => { if (!queued) { queued = true; requestAnimationFrame(measure); } };
+  // where line n's first row (or row k of it) is in the frame's scrolled content
+  const yOf = (n, k = 0) => box.offsetTop + firstRow + tops[n - 1] + k * lineH;
+  const showRange = (top, bottom) => {
+    const view = frame.clientHeight;
+    if (top < frame.scrollTop) frame.scrollTop = Math.max(0, top - lineH);
+    else if (bottom > frame.scrollTop + view) frame.scrollTop = bottom - view + lineH;
+  };
+  // the caret's row in view in the frame (it no longer scrolls the box)
+  const revealCaret = () => {
+    if (document.activeElement !== box || !measure()) return;
+    const before = linesOf(box.value.slice(0, box.selectionEnd)), n = before.length;
+    const k = rowsOf(before[n - 1]) - 1;
+    probe.value = "";
+    showRange(yOf(n, k), yOf(n, k) + lineH);
+  };
+  let queued = false;
+  const soon = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; measure(); }); } };
   const proto = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value");
   if (!proto || !proto.set) throw new Error("makeLineNumbers: the text box's value can't be watched");
   Object.defineProperty(box, "value", { configurable: true, get() { return proto.get.call(this); }, set(v) { proto.set.call(this, v); soon(); } });
-  box.addEventListener("input", soon);
-  box.addEventListener("scroll", sync);
-  new ResizeObserver(soon).observe(box);
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { built = ""; soon(); });
+  box.addEventListener("input", () => { measure(); revealCaret(); });       // at once, so the box never scrolls itself
+  box.addEventListener("scroll", () => { if (box.scrollTop) box.scrollTop = 0; });
+  let caretQueued = false;
+  document.addEventListener("selectionchange", () => {
+    if (document.activeElement !== box || caretQueued) return;
+    caretQueued = true; requestAnimationFrame(() => { caretQueued = false; revealCaret(); });
+  });
+  const ro = new ResizeObserver(soon);
+  ro.observe(frame); ro.observe(box);        // the frame's width, and the box's (a scrollbar appearing in the frame)
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { layoutKey = ""; soon(); });
   soon();
   return {
     setMarks(list) { marks = new Map(list.filter(([n]) => n > 0)); marksFor = box.value; here = 0; paint(); },
     goTo(n) {
-      const lines = linesOf();
-      if (!(n >= 1 && n <= lines.length)) return false;
-      measure();
+      const lines = linesOf(box.value);
+      if (!(n >= 1 && n <= lines.length) || !measure()) return false;
       let start = 0;
       for (let i = 0; i < n - 1; i++) start += lines[i].length + 1;
       if (marksFor === null) marksFor = box.value;
       here = n; paint();
+      frame.scrollTop = Math.max(0, yOf(n) - frame.clientHeight / 3);
       box.focus({ preventScroll: true });
       box.setSelectionRange(start, start + lines[n - 1].length);
-      box.scrollTop = Math.max(0, (tops[n - 1] || 0) - box.clientHeight / 3);
-      sync();
-      box.scrollIntoView({ block: "nearest" });
+      frame.scrollIntoView({ block: "nearest" });
       return true;
     },
-    // where line n's first row is, in pixels from the top of the box's text (tests)
+    // where line n's first row is, in pixels from the box's first row (tests)
     topOf: n => { measure(); return tops[n - 1]; },
-    refresh: () => { built = ""; measure(); }
+    refresh: () => { layoutKey = ""; measure(); }
   };
 }
 // Shows one of my sets in the box (null: an empty box for a first set).
@@ -31438,7 +31486,7 @@ function copyBuiltInSong() {
   }
   msSay(T("mysongs.copiedBuiltIn", { song: SONG.title, title: a.title }), "ok");
 }
-const msLines = makeLineNumbers($("msText"), $("msGutter"));        // v0.349: before the box's other helpers set its text
+const msLines = makeLineNumbers($("msText"), $("msGutter"), $("msFrame"));        // v0.349: before the box's other helpers set its text
 const songUndo = makeUndo($("msText"), $("msUndo"), $("msRedo"));
 fixEncodedPaste($("msText"), msSay, { wants: isAbcText, after: abcPasted });     // v0.266; ABC v0.271
 const songClear = addClearButton($("msText"), $("msClear"), songUndo, () => msSay(T("mysongs.cleared")));     // v0.268
