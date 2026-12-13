@@ -282,7 +282,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.378</title>
+<title>Melodies by Ear v0.379</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1719,7 +1719,7 @@
   .tour-hole:not(.card)::after { content: ""; position: absolute; inset: -3px; border: 3px solid var(--teal); border-radius: 15px; animation: tourRing 1.6s ease-in-out infinite; }
   @keyframes tourRing { 0%, 100% { box-shadow: 0 0 0 0 rgba(29,110,122,.6); } 50% { box-shadow: 0 0 0 9px rgba(29,110,122,0); } }
   @media (prefers-reduced-motion: reduce) { .tour-hole:not(.card)::after { animation: none; } }
-  .tour-bubble { position: fixed; width: min(360px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto; box-sizing: border-box;
+  .tour-bubble { position: fixed; width: min(360px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box;
     background: var(--card); color: var(--ink); border-radius: 16px; padding: 14px 16px 12px; box-shadow: 0 8px 28px rgba(0,0,0,.3); }
   .tour-bubble.card { width: min(460px, calc(100vw - 24px)); }
   .tour-bubble:focus { outline: none; }     /* v0.377: the card itself has the focus at first */
@@ -1879,7 +1879,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.378</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.379</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -31145,6 +31145,20 @@ const TOUR_UKES = ["uke", "lowg", "baritone"];
 for (const k of Object.keys(TOUR_SIMPLE)) if (!INSTRUMENT_NOTES[k]) throw new Error("TOUR_SIMPLE: no instrument " + k);
 for (const k of TOUR_UKES) if (!TUNINGS[k] || !RANGE_FIT[k]) throw new Error("TOUR_UKES: no tuning or range for " + k);
 let tourAt = -1, tourEls = null, tourCard = null, tourOpened = [], tourTimer = 0, tourLocked = false, welcomeChoice = {};
+// v0.379 (Lynn: choosing a song during the tour left it): while a tour runs, its step is noted in this tab's
+// sessionStorage, so the reload that opening a song makes goes on with the tour; closing the app ends it.
+const TOUR_RUNNING = storageKey("phrase-parrot-tour-running");
+function tourRunning(i) {
+  try { if (i == null) sessionStorage.removeItem(TOUR_RUNNING); else sessionStorage.setItem(TOUR_RUNNING, String(i)); }
+  catch (e) { reportError(T("err.storageWrite", { key: TOUR_RUNNING, msg: e.message })); }
+}
+function tourRunningAt() {
+  let v = null;
+  try { v = sessionStorage.getItem(TOUR_RUNNING); }
+  catch (e) { reportError(T("err.storageRead", { key: TOUR_RUNNING, msg: e.message })); }
+  const i = v == null ? NaN : +v;
+  return Number.isInteger(i) && i >= 0 && i < TOUR_STEPS.length ? i : null;
+}
 const tourShown = el => !!el && el.isConnected && el.checkVisibility() && el.getBoundingClientRect().width > 0;
 function tourRecord() {
   const r = storeGetJSON(TOUR_STORE);
@@ -31158,7 +31172,7 @@ function tourSave(patch) {
 function renderTourButtons() {
   const rec = tourRecord();
   $("tourNew").hidden = !!rec || !SAVED_PREFS;
-  const at = rec && !rec.done && Number.isInteger(rec.step) && rec.step > 0 && rec.step < TOUR_STEPS.length ? rec.step : null;
+  const at = tourAt < 0 && rec && !rec.done && Number.isInteger(rec.step) && rec.step > 0 && rec.step < TOUR_STEPS.length ? rec.step : null;   // v0.379: not while touring
   $("moreTour").textContent = at == null ? T("tour.takeTour") : T("tour.continueTour", { n: at + 1, total: TOUR_STEPS.length });
   $("moreTour").dataset.at = at == null ? "" : String(at);
 }
@@ -31237,6 +31251,7 @@ function tourGo(i) {
   if (!(Number.isInteger(i) && i >= 0 && i < TOUR_STEPS.length)) throw new Error("tourGo: no step " + i);
   const step = TOUR_STEPS[i], before = tourAt >= 0 ? TOUR_STEPS[tourAt] : null;
   tourAt = i;
+  tourRunning(i);
   tourSave({ step: i });
   if (screenNow !== step.screen) { if (before && before.screen !== step.screen) stopAll(); showScreen(step.screen); }
   if (step.open && !$(step.open).open) { $(step.open).open = true; tourOpened.push(step.open); }
@@ -31254,6 +31269,7 @@ function tourGo(i) {
 function tourEnd(done) {
   if (tourAt < 0) return;
   const at = tourAt;
+  tourRunning(null);
   for (const id of tourOpened) $(id).open = false;       // the folds it opened, closed again
   tourOpened = [];
   tourClose();
@@ -31263,8 +31279,12 @@ function tourEnd(done) {
 // Where the hole, the blockers, the bubble and its arrow go (on every step, scroll, resize, and now and then)
 function tourPlace() {
   if ($("tour").hidden) return;
-  const W = document.documentElement.clientWidth, H = window.innerHeight, PAD = 6, GAP = 14, EDGE = 8;
+  // v0.379: the visible height (Safari's 100vh is taller than the screen with its toolbars showing, so a tall
+  // card's last line was below the screen, out of reach)
+  const W = document.documentElement.clientWidth, PAD = 6, GAP = 14, EDGE = 8;
+  const H = Math.round(Math.min(window.innerHeight, window.visualViewport ? window.visualViewport.height : Infinity));
   const bub = $("tourBubble"), hole = $("tourHole"), arrow = $("tourArrow");
+  bub.style.maxHeight = (H - 2 * EDGE) + "px";
   const live = (tourEls || []).filter(tourShown);
   let r = null;
   if (live.length) {
@@ -31369,15 +31389,23 @@ document.addEventListener("keydown", e => {
   else tourEnd(false);
 }, true);
 window.addEventListener("resize", () => requestAnimationFrame(tourPlace));
+if (window.visualViewport) visualViewport.addEventListener("resize", () => requestAnimationFrame(tourPlace));     // v0.379
 window.addEventListener("scroll", () => requestAnimationFrame(tourPlace), { passive: true, capture: true });
 $("tourBtn").addEventListener("click", () => tourShowCard("welcome"));
-$("moreTour").addEventListener("click", () => { const at = $("moreTour").dataset.at; closeMoreSheet(); if (at) tourStart(+at); else tourShowCard("welcome"); });
+$("moreTour").addEventListener("click", () => {
+  const at = $("moreTour").dataset.at;
+  if (tourAt >= 0) tourEnd(tourAt === TOUR_STEPS.length - 1);       // v0.379: tapped during the tour (its last step points here)
+  closeMoreSheet();
+  if (at) tourStart(+at); else tourShowCard("welcome");
+});
 $("tourNewBtn").addEventListener("click", () => { tourSave({ newSeen: true }); tourShowCard("welcome"); });
 $("tourNewX").addEventListener("click", () => tourSave({ newSeen: true }));
 // At startup (once the whole script has run): a new user (nothing saved) gets the welcome, until they close it
 queueMicrotask(() => {
   const rec = tourRecord();
   renderTourButtons();
+  const running = tourRunningAt();
+  if (running != null) { if (layoutScreens()) tourStart(running); else tourRunning(null); return; }     // v0.379: after a reload mid-tour
   if ((!rec && !SAVED_PREFS) || (rec && rec.welcomed === false)) {
     if (!rec) tourSave({ welcomed: false });
     tourShowCard("welcome", true);
