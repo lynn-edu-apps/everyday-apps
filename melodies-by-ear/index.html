@@ -301,7 +301,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.430</title>
+<title>Melodies by Ear v0.431</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1988,7 +1988,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.430</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.431</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -5336,6 +5336,9 @@ const STRINGS = {
     "checkEndings2": "the file goes back at bar {back} but has no endings, so they were worked out from the words: {first} for verse 1, {last} for verse 2. Compare them with the sheet music.",
     "spanBar": "bar {bar}",
     "spanBars": "bars {bar}–{to}",
+    "barsList": "bars {bar}",
+    "checkScanRests": "this file was scanned from a page. In a bar of rest, a scan often keeps only one chord and moves the others: compare the chords in {bars}, and in the bar after.",
+    "checkScanBeat3": "this file was scanned from a page. In {bars} its second chord was on beat 2 or 4, beside a note held over beat 3; it’s written on beat 3, where it’s most likely printed. Compare it with the sheet music.",
     "checkVerseWords": "verse {verse} has no words under most of the notes (they may be printed at the end of the page), so the lines marked [{verse}] have verse 1’s words. Type verse {verse}’s in their place.",
     "checkPrinted": "the repeats and jumps on this page can’t be followed ({why}), so its music is written here once, as printed, with a note where each sign was. Put the lines in the order they’re sung. For a song whose verses grow, Same as: Verse 2 from line 2 repeats lines already written.",
     "barWhy": "bar {bar}: {msg}",
@@ -5343,7 +5346,7 @@ const STRINGS = {
     "printedMarks": "Printed here: {marks}",
     "printedWords": "More words printed under this line: {words}",
     "checkWordsStart": "a word here starts with “{text}” in the file, which means something else at the start of a words line; left out.",
-    "importedWorkedOut": "Converted {name} and added it to My songs as “{title}”. The file left something out, so compare these with your sheet music:",
+    "importedWorkedOut": "Converted {name} and added it to My songs as “{title}”. The file left something out or unclear, so compare these with your sheet music:",
     "importedPrinted": "Converted {name} and added it to My songs as “{title}”, but its repeats and jumps couldn’t be followed: the music is there once, as printed. Check says what to do.",
     "noteConverted": "Converted from the MusicXML file {file} on {date} (app {version}).",
     "noteRights": "Rights: {text}",
@@ -37891,6 +37894,27 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
     : near(e * 3, Math.round(e * 3)) ? Math.round(e * 3) + "/3" : null;
   for (const n of notes) if (fmtLen(n.dur) === null) fail("badLength", { bar: n.bar });
   notes.forEach((n, i) => { const to = n.leansOn; if (to) addCheck(i, T("xml.checkLeaning", { bar: n.bar, small: letterName(n), main: letterName(to), share: T(n.two3 ? "xml.leansTwoThirds" : "xml.leansHalf"), eg: `{${sylOf(n)}}${sylOf(to)}:${fmtLen(n.dur + to.dur)}` })); });      // v0.417
+  // v0.431: "N.C." written as words beside chord symbols belongs with them (not a second row of chords)
+  const NO_CHORD_RE = /^n\.?\s?c\.?$/i, asText = chords.filter(c => c.row === "text");
+  if (asText.length && asText.every(c => NO_CHORD_RE.test(c.name.trim())) && chords.some(c => c.row === "harmony")) {
+    for (const c of asText) { if (chords.some(h => h.row === "harmony" && near(h.pos, c.pos))) chords.splice(chords.indexOf(c), 1); else c.row = "harmony"; }
+    chords.sort((a, b) => a.pos - b.pos);
+  }
+  // v0.431: a file scanned from a page (Lynn's Opuscan ones say so in their "omr" fields): what scans get wrong with chords. One
+  // that a scan can't hang on a note goes to a note beside it: a chord on beat 3 of a quarter, a half and a quarter, to beat 2 or 4
+  const scanChecks = [], idEl = kid(root, "identification"), encoding = idEl && kid(idEl, "encoding"), misc = idEl && kid(idEl, "miscellaneous");
+  const scanned = (misc ? kids(misc, "miscellaneous-field") : []).some(f => /(^|[^a-z])omr([^a-z]|$)/i.test(f.getAttribute("name") || "")) || (encoding ? kids(encoding, "software") : []).some(x => /opuscan|audiveris|playscore|photoscore|smartscore/i.test(x.textContent));
+  if (scanned) {
+    const barsText = list => { const runs = []; for (const i of list) { const r = runs[runs.length - 1]; if (r && r[1] === i - 1) r[1] = i; else runs.push([i, i]); } return T(list.length > 1 ? "xml.barsList" : "xml.spanBar", { bar: runs.map(([a, b]) => measures[a].bar + (a === b ? "" : "–" + measures[b].bar)).join(", ") }); };
+    const rests = [], moved = [];
+    measures.forEach((m, mi) => {
+      const its = notes.filter(n => n.mi === mi), here = chords.filter(c => c.row === "harmony" && !NO_CHORD_RE.test(c.name) && c.pos >= m.start - 1e-6 && c.pos < m.start + m.len - 1e-6), off = x => x.pos - m.start;
+      if (its.length === 1 && its[0].rest && here.length === 1) rests.push(mi);
+      if (m.time === "4/4" && near(m.len, 8) && here.length === 2 && near(off(here[0]), 0) && (near(off(here[1]), 2) || near(off(here[1]), 6)) && its.some(n => !n.rest && near(off(n), 2) && n.dur > 2 + 1e-6)) { here[1].pos = m.start + 4; moved.push(mi); }
+    });
+    if (rests.length) scanChecks.push(T("xml.checkScanRests", { bars: barsText(rests) }));
+    if (moved.length) scanChecks.push(T("xml.checkScanBeat3", { bars: barsText(moved) }));
+  }
   // ---- chords: each set read now, so a bad one is reported ----
   const sets = { harmony: chords.filter(c => c.row === "harmony"), text: chords.filter(c => c.row === "text") };
   for (const c of chords) {
@@ -37932,7 +37956,7 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
   // v0.430 (Lynn, chat #90: a scan kept the repeat sign and lost the brackets "1., 2., 3." and "4."): with no endings in the file, the
   // words can show them. The bars after the sign have only the last verse's words, and the bars just before it only the verses' before.
   // The first ending starts after the last bar with the last verse's words or, when it has none there, is as long as the last one.
-  const endingChecks = [];
+  const endingChecks = scanChecks;
   if (!opt.asPrinted && !repeatVerses && backs.length && verseKeys.length > 1 && !MK.some(mk => mk.ending || mk.segno || mk.coda || mk.toCoda || mk.fine || mk.jump)) {
     const barKeys = measures.map(() => new Set());
     for (const n of notes) for (const k of Object.keys(n.lyr)) barKeys[n.mi].add(k);
@@ -37953,7 +37977,16 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
   const otherKeys = printed ? verseKeys.splice(1) : [];         // the other lines of words go in comments
   const signs = printed || MK;
   const hasRepeats = MK.some(mk => mk.back || mk.ending);
-  const keysAreVerses = !hasRepeats;          // lyric lines: verses, or the words for each time through
+  // v0.431 (Lynn, chat #90: Santa Claus Is Comin' to Town): one D.S. or D.C., and a second line of words only in bars it goes back
+  // over, while other bars have just the first: the words for the second time, not a verse 2 with hardly any words
+  const secondTime = (() => {
+    const j = MK.map((mk, i) => mk.jump ? i : -1).filter(i => i >= 0);
+    if (hasRepeats || verseKeys.length !== 2 || j.length !== 1) return false;
+    const { to, al } = MK[j[0]].jump, a = to === "ds" ? MK.findIndex(mk => mk.segno) : 0, stop = MK.findIndex(mk => al === "fine" ? mk.fine : mk.toCoda), b = stop >= a ? stop : j[0];
+    const has = k => new Set(notes.filter(n => n.lyr[k]).map(n => n.mi)), second = [...has(verseKeys[1])];
+    return a >= 0 && second.every(i => i >= a && i <= b) && [...has(v1)].some(i => i < a || i > b);
+  })();
+  const keysAreVerses = !hasRepeats && !secondTime;          // lyric lines: verses, or the words for each time through
   // a line always breaks where a mark is: before a bar that starts a repeat or
   // an ending or has a segno or coda; after one that goes back, ends (Fine) or jumps
   const markBefore = mi => mi > 0 && mi < MK.length && !!(signs[mi].fwd || signs[mi].ending || signs[mi].segno || signs[mi].coda);
@@ -38100,9 +38133,10 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
     const key = verseKeys[pass - 1];
     const hasKey = key && line.some(n => n.lyr[key]);
     let seen = false;
+    const ownBars = new Set(line.filter(n => n.lyr[key]).map(n => n.mi));      // v0.431: after a D.S., a bar with only the first words has them each time
     for (const n of line) {
       const own = n.over && n.over[o.time];
-      const ly = own || (hasKey ? n.lyr[key] || (!seen ? n.lyr[v1] : null) : n.lyr[v1]);
+      const ly = own || (hasKey && !(secondTime && !ownBars.has(n.mi)) ? n.lyr[key] || (!seen ? n.lyr[v1] : null) : n.lyr[v1]);
       if (hasKey && n.lyr[key]) seen = true;
       if (ly) n.lyr.__time = ly; else delete n.lyr.__time;
     }
@@ -38201,7 +38235,9 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
   const title = xmlTitleCase(txt(root, "work>work-title") || txt(root, "movement-title") || fileName.replace(/\.[^.]*$/, "") || T("mysongs.untitled"));
   const version = (document.querySelector("h1 .ver") || {}).textContent || "";
   // the tempo, if the file has one: <sound tempo> counts quarter notes a minute
-  const soundTempo = [...root.getElementsByTagName("sound")].map(x => parseFloat(x.getAttribute("tempo"))).find(x => x > 0);
+  // (v0.431: the number printed over the first bar, "♩ = 169", comes first: a scan can have it as words and make up its own tempo)
+  const printedTempo = others.filter(o => o.bar === measures[0].bar).map(o => /♩\s*=\s*(\d{2,3})(?!\d)/.exec(o.text)).filter(Boolean).map(m => +m[1])[0];
+  const soundTempo = printedTempo || [...root.getElementsByTagName("sound")].map(x => parseFloat(x.getAttribute("tempo"))).find(x => x > 0);
   const tempoBpm = soundTempo ? Math.min(200, Math.max(40, Math.round(soundTempo * 2 / beatLen / 2) * 2)) : 0;
   // swing (v0.189): <sound><swing><first>2</first><second>1</second></swing> is 67%; <straight/> none
   const swingEl = root.getElementsByTagName("swing")[0];
