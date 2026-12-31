@@ -301,7 +301,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.429</title>
+<title>Melodies by Ear v0.430</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1988,7 +1988,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.429</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.430</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -5332,12 +5332,18 @@ const STRINGS = {
     "imported": "Converted {name} and added it to My songs as “{title}”. Lines end where its phrases do: change anything you like, then Check, Save and Open this song.",
     "importedBroken": "Converted and added, but the song has mistakes to fix before it can open:",
     "crashed": "The MusicXML converter stopped with an error, so nothing was added (please report this): {msg}",
+    "checkEndings": "the file goes back at bar {back} but has no endings, so they were worked out from the words: {first} for verses {verses}, {last} for verse {verse}. Compare them with the sheet music.",
+    "checkEndings2": "the file goes back at bar {back} but has no endings, so they were worked out from the words: {first} for verse 1, {last} for verse 2. Compare them with the sheet music.",
+    "spanBar": "bar {bar}",
+    "spanBars": "bars {bar}–{to}",
+    "checkVerseWords": "verse {verse} has no words under most of the notes (they may be printed at the end of the page), so the lines marked [{verse}] have verse 1’s words. Type verse {verse}’s in their place.",
     "checkPrinted": "the repeats and jumps on this page can’t be followed ({why}), so its music is written here once, as printed, with a note where each sign was. Put the lines in the order they’re sung. For a song whose verses grow, Same as: Verse 2 from line 2 repeats lines already written.",
     "barWhy": "bar {bar}: {msg}",
     "printedBar": "bar {bar} {marks}",
     "printedMarks": "Printed here: {marks}",
     "printedWords": "More words printed under this line: {words}",
     "checkWordsStart": "a word here starts with “{text}” in the file, which means something else at the start of a words line; left out.",
+    "importedWorkedOut": "Converted {name} and added it to My songs as “{title}”. The file left something out, so compare these with your sheet music:",
     "importedPrinted": "Converted {name} and added it to My songs as “{title}”, but its repeats and jumps couldn’t be followed: the music is there once, as printed. Check says what to do.",
     "noteConverted": "Converted from the MusicXML file {file} on {date} (app {version}).",
     "noteRights": "Rights: {text}",
@@ -37069,6 +37075,7 @@ function importMusicXml(name, text) {
   showMySong(a.id);
   if (a.r.problems.length) showMySongCheck(a.r, "xml.importedBroken");
   else if (r.asPrinted) showMySongCheck(a.r, "xml.importedPrinted", { name, title: a.title });      // v0.392: its # check: lines listed
+  else if (r.workedOut) showMySongCheck(a.r, "xml.importedWorkedOut", { name, title: a.title });      // v0.430
   else msSay(T("xml.imported", { name, title: a.title }), "ok");
 }
 // v0.271: an ABC file: every tune in it converted and added; a tune that can't be converted
@@ -37922,6 +37929,24 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
     MK.forEach(mk => { delete mk.fwd; delete mk.back; });
     repeatVerses = true;
   }
+  // v0.430 (Lynn, chat #90: a scan kept the repeat sign and lost the brackets "1., 2., 3." and "4."): with no endings in the file, the
+  // words can show them. The bars after the sign have only the last verse's words, and the bars just before it only the verses' before.
+  // The first ending starts after the last bar with the last verse's words or, when it has none there, is as long as the last one.
+  const endingChecks = [];
+  if (!opt.asPrinted && !repeatVerses && backs.length && verseKeys.length > 1 && !MK.some(mk => mk.ending || mk.segno || mk.coda || mk.toCoda || mk.fine || mk.jump)) {
+    const barKeys = measures.map(() => new Set());
+    for (const n of notes) for (const k of Object.keys(n.lyr)) barKeys[n.mi].add(k);
+    const back = backs[backs.length - 1], from = Math.max(0, ...fwds.filter(i => i <= back)), next = fwds.find(i => i > back), to = (next === undefined ? measures.length : next) - 1;
+    const last = verseKeys[verseKeys.length - 1], only = (a, b, ok) => { const all = barKeys.slice(a, b + 1).flatMap(x => [...x]); return all.length > 0 && all.every(ok); };
+    let lastSung = -1; for (let i = from; i <= back; i++) if (barKeys[i].has(last)) lastSung = i;
+    const first = lastSung >= 0 ? lastSung + 1 : back + 1 - (to - back);
+    const earlier = verseKeys.slice(0, -1);
+    if (to > back && first > from && first <= back && only(back + 1, to, k => k === last) && barKeys[back + 1].size && earlier.every(k => barKeys[first].has(k)) && only(first, back, k => k !== last)) {
+      MK[first].ending = earlier.map((k, i) => i + 1); MK[back + 1].ending = [verseKeys.length];
+      const span = (a, b) => T(a === b ? "xml.spanBar" : "xml.spanBars", { bar: measures[a].bar, to: measures[b].bar });
+      endingChecks.push(T(earlier.length > 1 ? "xml.checkEndings" : "xml.checkEndings2", { back: measures[back].bar, first: span(first, back), last: span(back + 1, to), verses: "1–" + earlier.length, verse: verseKeys.length }));
+    }
+  }
   // v0.392: as printed: each bar's signs are kept for the comments and the line breaks, and then left out
   const printed = opt.asPrinted ? MK.map(mk => ({ ...mk })) : null;
   if (printed) { MK.forEach(mk => { for (const k of ["fwd", "back", "ending", "segno", "coda", "fine", "toCoda", "jump"]) delete mk[k]; }); repeatVerses = false; }
@@ -38064,6 +38089,11 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
   if (!keysAreVerses && hasWords) {
     const most = Math.max(...plays.map(p => p.length));
     if (verseKeys.length > most) { fail("repeatWords", { n: verseKeys.length, times: most }); return printedInstead(); }
+    // v0.430: a verse with no words where the others have their own gets verse 1's (below): said, not silent
+    verseKeys.forEach((k, i) => {
+      const own = lines.filter((line, li) => plays[li].length > i && verseKeys.filter(q => line.some(n => n.lyr[q])).length > 1);
+      if (i && own.length && !own.some(line => line.some(n => n.lyr[k]))) endingChecks.push(T("xml.checkVerseWords", { verse: i + 1 }));
+    });
   }
   const wordsFor = (line, o) => {
     const pass = o.ending ? o.ending[Math.min(o.time, o.ending.length) - 1] : o.time;
@@ -38207,6 +38237,7 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
   for (const t of reNotes) L.push("# " + t);
   if (relined) L.push("# " + TN(relined, "xml.noteRelined1", "xml.noteRelinedN"));
   if (printed) L.push(CHECK_NOTE_LABEL + " " + T("xml.checkPrinted", { why: opt.asPrinted.map(t => t.replace(/\.$/, "")).join("; ") }));      // v0.392
+  for (const t of endingChecks) L.push(CHECK_NOTE_LABEL + " " + t);      // v0.430
   L.push("");
   if (verseStarts.length || (keysAreVerses && verseKeys.length + fitVerses.length > 1)) L.push(FILE_LABELS.verse(1), "");
   // v0.392: the line each named verse starts with: the one whose first note is nearest its label (its pickup may come before)
@@ -38257,7 +38288,7 @@ function musicXmlToSongText(xml, fileName = "", opt = {}) {
     if (lost.length) L.splice(L.indexOf("") + 1, 0, ...lost.map(t => CHECK_NOTE_LABEL + " " + t));
   }
   if (problems.length) return refuse();
-  return { text: songTextSettingsWay(L.join("\n").replace(/\n+$/, "") + "\n"), title, problems, ...(printed ? { asPrinted: true } : {}) };   // v0.336: the Settings way (do-based by default)
+  return { text: songTextSettingsWay(L.join("\n").replace(/\n+$/, "") + "\n"), title, problems, ...(printed ? { asPrinted: true } : {}), ...(endingChecks.length ? { workedOut: true } : {}) };   // v0.336: the Settings way (do-based by default)
 }
 
 // ---------- ABC notation (v0.271) ----------
