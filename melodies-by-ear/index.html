@@ -301,7 +301,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.426</title>
+<title>Melodies by Ear v0.427</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1458,6 +1458,7 @@
     background: var(--teal-soft); color: var(--teal); cursor: pointer; touch-action: manipulation; }
   .sp-chip.do { background: var(--gold-soft); color: var(--gold-text); }
   .sp-chip.cov { background: var(--idle); }
+  .sp-chip.two { font-size: 1.55rem; }      /* di/ra */
   .info-card p.sp-hint { text-align: center; color: var(--muted); font-size: .9rem; min-height: 1.5em; margin: 0; }
   .sp-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
   .sp-acts .btn { padding: 12px 6px; }
@@ -1986,7 +1987,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.426</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.427</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -26182,7 +26183,8 @@ const INSTRUMENT_CLIPS = {
 // seconds or less, none from `none` up, and in between, between; between: the silence before the next attack, as JOIN's.
 // byEar: each note's level follows the average ear, which hears low notes as softer (the ocarina, nearly a pure tone).
 // Struck and plucked sounds (struck: true; v0.423), played by struckAt: over: a note goes on this long into the next; fade: how fast
-// it's damped after that. quick, quickGain: the recordings for staccato and grace notes, and their level beside the others.
+// it's damped after that. quick, quickGain: the recordings for staccato and grace notes, and their level beside the others
+// (the piano's were 3 dB lower until v0.427: too soft, Lynn; these are the softer keys already).
 // made: no recordings; this makes a note, given its frequency. until: makes it until the recordings are ready, at untilLevel.
 // staccato, staccatoMost, slurLength: its own share of a staccato note and of a slur's second note (NOTE_MARKS has the usual ones).
 // low, high, middle: the range where it sounds best (MIDI notes), for Play in its best octave. Without them it plays as written.
@@ -26199,7 +26201,7 @@ const INSTRUMENTS = {
   harp:         { struck: true, level: 0.176, over: 0.12, fade: 0.22 },
   marimba:      { struck: true, level: 0.185, over: 0.15, fade: 0.2 },
   harpsichord:  { struck: true, level: 0.144, over: 0, fade: 0.022 },
-  piano:        { struck: true, level: 0.154, over: 0.03, fade: 0.04, quick: "pianosoft", quickGain: Math.pow(10, -3 / 20), until: makePiano, untilLevel: 0.55 },
+  piano:        { struck: true, level: 0.154, over: 0.03, fade: 0.04, quick: "pianosoft", quickGain: 1, until: makePiano, untilLevel: 0.55 },
   glockenspiel: { struck: true, level: 0.185, over: 0, fade: 0.09, made: makeBell, staccato: 0.5, staccatoMost: 0.2, slurLength: 0.5, low: 67, high: 100, middle: 79 }
 };
 for (const [k, I] of Object.entries(INSTRUMENTS)) if (!I.made) for (const c of [k, ...(I.quick ? [I.quick] : [])]) if (!INSTRUMENT_CLIPS[c]) throw new Error("INSTRUMENTS: no recordings for " + c);
@@ -26941,16 +26943,55 @@ function spPairs(set) {
   const inKey = y => DIATONIC_SYL.get(STEP[y]) === y;
   return SP_PAIRS.filter(p => { const y = p.slice(0, spKind() === "p4" ? 2 : 3); return set === 2 || (!p[3] && (set === 0 ? y.every(inKey) : y.some(inKey))); });
 }
-// A session. A card: { p: the pair, cover: its covered roles }. queue: the cards still to know, the one shown first; seen: those
+// Strings 2 and 3 with only the unshifted syllable of string 2 showing: beside fa, di and fi are as right as ra and se. So the two
+// spellings are one card then, and its boxes uncover both names, the raised one first, as on the strips (Lynn, v0.427).
+const spTwin = p => SP_PAIRS.find(q => q !== p && q[2] === p[2]);      // the same third, in the other spelling
+function spCards(p) {
+  if (spState().ex === "flash") return [{ p, cover: [] }];
+  return SP_COVERS[spKind()].flatMap(cover => {
+    const twin = spKind() === "m3" && !cover.includes("mid") ? spTwin(p) : undefined;
+    if (!twin) return [{ p, cover }];
+    if (!!twin[3] === !!p[3]) throw new Error("string pairs: not a raised and a lowered spelling: " + p + "; " + twin);
+    return p[3] ? [] : [{ p, cover, raised: twin }];
+  });
+}
+// The cards of one pair are kept apart (a card with both names belongs to both pairs): this many others between them, fewer when there are few pairs (Lynn, v0.427)
+const SP_APART = 5;
+const spSame = (a, b) => a.p === b.p || a.raised === b.p || a.p === b.raised;
+const spApart = cards => Math.min(SP_APART, Math.max(1, new Set(cards.map(c => c.p)).size - 2));
+// How many others come between cards of the same pair, at the least (Infinity: no pair has two)
+const spNearest = list => list.reduce((least, c, i) => { const j = list.findIndex((d, k) => k > i && spSame(c, d)); return j < 0 ? least : Math.min(least, j - i - 1); }, Infinity);
+// A random order with the cards of a pair far enough apart; if none is found, the best of the tries
+function spOrder(cards) {
+  const apart = spApart(cards); let best = null, bestGap = -1;
+  for (let tries = 0; tries < 80 && bestGap < apart; tries++) {
+    const deck = shuffled(cards), out = [];
+    while (deck.length) {
+      const recent = out.slice(-apart), i = deck.findIndex(c => !recent.some(d => spSame(c, d)));
+      out.push(deck.splice(Math.max(0, i), 1)[0]);
+    }
+    const gap = spNearest(out);
+    if (gap > bestGap) { best = out; bestGap = gap; }
+  }
+  return best || [];
+}
+// Where in the queue a card goes back: among the places far enough from its pair's other cards (or, if none is, the farthest), the
+// nearest to from..to. The card itself was the last one shown, so a place's number is how many come before it's seen again.
+function spBackAt(c, from, to) {
+  const apart = spApart([c, ...spQueue]), spots = [];
+  for (let k = 0; k <= spQueue.length; k++) {
+    let gap = k;
+    spQueue.forEach((d, i) => { if (spSame(c, d)) gap = Math.min(gap, i < k ? k - i - 1 : i - k); });
+    spots.push({ k, gap: Math.min(gap, apart), off: k < from ? 2 * (from - k) : Math.max(0, k - to) });      // rather a bit later than sooner
+  }
+  const gap = Math.max(...spots.map(x => x.gap)), far = spots.filter(x => x.gap === gap), off = Math.min(...far.map(x => x.off)), good = far.filter(x => x.off === off);
+  return good[Math.floor(Math.random() * good.length)].k;
+}
+// A session. A card: { p: the pair, cover: its covered roles, raised: its other spelling, if both are shown }. queue: the cards still to know, the one shown first; seen: those
 // shown before it; back: how many Prev has gone back; open: the boxes uncovered; again: those asked for again.
 let spQueue = [], spTotal = 0, spSeen = [], spBack = 0, spUncovered = new Set(), spAgain = new Set();
 function spStart(only) {
-  const cards = only || spPairs(spState().set).flatMap(p => (spState().ex === "flash" ? [[]] : SP_COVERS[spKind()]).map(cover => ({ p, cover })));
-  const deck = shuffled(cards); spQueue = [];
-  while (deck.length) {                 // not the same pair twice in a row, where it can be helped
-    const last = spQueue[spQueue.length - 1], i = deck.findIndex(c => !last || c.p !== last.p);
-    spQueue.push(deck.splice(Math.max(0, i), 1)[0]);
-  }
+  spQueue = spOrder(only || spPairs(spState().set).flatMap(spCards));
   spTotal = spQueue.length; spSeen = []; spBack = 0; spAgain = new Set();
   spShow();
 }
@@ -26964,14 +27005,17 @@ function spAnswer(how) {
     if (how === "known") spAgain.delete(c);
     else {
       if (how === "soon") spAgain.add(c);
-      const least = how === "soon" ? SP_SOON[0] : Math.ceil(spQueue.length * 2 / 3), most = how === "soon" ? SP_SOON[1] : spQueue.length;
-      spQueue.splice(Math.min(spQueue.length, least + Math.floor(Math.random() * (most - least + 1))), 0, c);
+      const from = how === "soon" ? SP_SOON[0] : Math.ceil(spQueue.length * 2 / 3), to = how === "soon" ? SP_SOON[1] : spQueue.length;
+      spQueue.splice(spBackAt(c, from, to), 0, c);
     }
   }
   if (spBack) spBack--; else spSeen.push(c);
   spShow();
 }
-const spRoles = c => spKind() === "p4" ? { hi: c.p[1], lo: c.p[0] } : { mid: c.p[2], hi: c.p[1], lo: c.p[0] };
+function spRoles(c) {
+  const name = i => c.raised ? c.raised[i] + "/" + c.p[i] : c.p[i];
+  return spKind() === "p4" ? { hi: name(1), lo: name(0) } : { mid: c.p[2], hi: name(1), lo: name(0) };
+}
 const spCovered = (c, r) => c.cover.includes(r) && !spUncovered.has(r);
 function spHTML() {
   const seg = (label, key, list) => `<div class="sp-seg" role="group" id="sp_${key}" aria-label="${esc(T("info." + label))}">${list.map(([v, name]) => `<button data-sp-${key}="${v}">${esc(T("info." + name))}</button>`).join("")}</div>`;
@@ -27008,9 +27052,9 @@ function spRender() {
   $("sp_kind").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.spKind === kind)));
   const prev = btn("prev", "spPrev", "secondary", spBack >= spSeen.length);
   if (!c) {
-    const list = [...new Set([...spAgain].map(x => x.p))];
+    const list = [...new Set([...spAgain].map(x => { const R = spRoles(x); return R.hi + "\n" + R.lo; }))];
     $("spCard").innerHTML = `<p class="sp-done"><b>${esc(T(flash ? "info.spAllKnown" : "info.spAllDone", { total: spTotal }))}</b></p>`
-      + (list.length ? para("info.spAsked", "sp-hint") + `<div class="sp-list">${list.map(p => `<span>${p[1]}\n${p[0]}</span>`).join("")}</div>` : "")
+      + (list.length ? para("info.spAsked", "sp-hint") + `<div class="sp-list">${list.map(t => `<span>${t}</span>`).join("")}</div>` : "")
       + `<div class="sp-acts">${prev}${btn("start", "spStartAgain", "primary")}${list.length ? btn("those", "spJustThose", "secondary") : ""}</div>`;
     return;
   }
@@ -27018,7 +27062,7 @@ function spRender() {
   $("spCard").innerHTML = `<div class="sp-top"><span role="status">${esc(spBack ? T("info.spBack", { text: left }) : left)}</span><button class="chipbtn" data-sp-do="hear"${covered ? " disabled" : ""}>▶ ${esc(T("info.spHear"))}</button></div>`
     + `<div class="sp-stage"><svg viewBox="0 0 310 200" aria-hidden="true"><line x1="${at.lo[0]}" y1="${at.lo[1]}" x2="${at.hi[0]}" y2="${at.hi[1]}" stroke="var(--teal)" stroke-width="3" opacity=".55"/></svg>`
     + ["hi", "lo"].map((r, i) => `<span class="sp-lab" style="top:${at[r][1]}px">${esc(T("info." + (kind === "p4" ? ["spHigher", "spLower"] : ["spString2", "spString3"])[i]))}</span>`).join("")
-    + Object.entries(spRoles(c)).map(([r, y]) => { const cov = spCovered(c, r); return `<button class="sp-chip${cov ? " cov" : y === "do" ? " do" : ""}" data-sp-role="${r}" style="left:${at[r][0]}px;top:${at[r][1]}px" aria-label="${esc(cov ? T("info.spCovered") : y)}">${cov ? "" : y}</button>`; }).join("") + `</div>`
+    + Object.entries(spRoles(c)).map(([r, y]) => { const cov = spCovered(c, r); return `<button class="sp-chip${cov ? " cov" : y === "do" ? " do" : y.includes("/") ? " two" : ""}" data-sp-role="${r}" style="left:${at[r][0]}px;top:${at[r][1]}px" aria-label="${esc(cov ? T("info.spCovered") : y)}">${cov ? "" : y}</button>`; }).join("") + `</div>`
     + `<p class="sp-hint">${covered ? esc(T(c.cover.length > 1 ? "info.spGuessBoth" : "info.spGuess")) : kind === "m3" ? esc(T("info.spShifted")) : ""}</p>`
     + `<div class="sp-acts">${btn("soon", flash ? "spAgainSoon" : "spRepeatSoon", "secondary", covered)}${btn("known", flash ? "spIKnow" : "spGotIt", "primary", covered)}${prev}${flash || spBack ? btn("next", "spNext", "secondary") : ""}</div>`;
 }
