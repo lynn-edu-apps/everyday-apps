@@ -301,7 +301,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.428</title>
+<title>Melodies by Ear v0.429</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1988,7 +1988,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.428</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.429</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -2133,7 +2133,7 @@
         <button class="chipbtn" id="msCopy" data-s="ui.copy"></button>
         <button class="chipbtn" id="msExport" data-s="ui.saveToFile"></button>
         <button class="chipbtn" id="msSaveAll" data-s="mysongs.saveAll"></button>
-        <label class="chipbtn file-btn"><span data-s="ui.importFile"></span><input type="file" id="msImport" accept=".txt,text/plain,.abc,.musicxml,.xml,.mxl,application/vnd.recordare.musicxml+xml,application/xml,text/xml"></label>
+        <label class="chipbtn file-btn"><span data-s="ui.importFile"></span><input type="file" id="msImport"></label>
       </div>
       <p class="hint" id="msStatus"></p>
       <p class="hint" id="msOpenNote" hidden></p>
@@ -5153,6 +5153,7 @@ const STRINGS = {
     "importedBroken": "Fix the mistakes before these can open: {titles}.",
     "importedNone": "That file has no songs in it, so nothing was added.",
     "importRefused": "Not added, because a line splits a word or ends with the next line’s pickup: {titles}. Fix the file and import it again (tap a line below to copy it).",
+    "notText": "{name} isn’t a text file (it may be a photo, a PDF or a sound), so nothing was added. Import a file takes song text (.txt), MusicXML (.musicxml, .xml) or ABC (.abc).",
     "notSong": "This file doesn’t look like a song (it has no “Melodies by Ear song” or Title: line and no notes lines), so nothing was added. Lyric sets go in My lyrics, in the Lyrics panel.",
     "notSongSets": "This is a file of lyric sets, not songs, so nothing was added. Import it in My lyrics, in the Lyrics panel.",
     "notSongBackup": "This is a Save everything file, not songs, so nothing was added. Use Restore everything in Settings to restore it.",
@@ -37151,11 +37152,18 @@ function refuseImports(texts) {
   msSay(st.dataset.refused, "warn");
   return out;
 }
+// The picker offers every file (no accept list since v0.429): iPhone grays out .musicxml, a kind of file it doesn't know, even when it's
+// on the list (Lynn). So a file that isn't text is refused here: too big for any song file, or with control characters in it.
+const IMPORT_MOST = 20e6;      // bytes
+const isTextual = text => !/[\x00-\x08\x0e-\x1a]/.test(text);
 function importMySongs(file) {
   if (/\.mxl$/i.test(file.name)) { msSay(T("xml.zipped", { name: file.name }), "warn"); return; }
+  const notText = () => msSay(T("mysongs.notText", { name: file.name }), "warn");
+  if (file.size > IMPORT_MOST) { notText(); return; }
   readTextFile(file, text => {
     if (XML_FILE_RE.test(file.name) || isMusicXmlText(text)) { importMusicXml(file.name, text); return; }
     if (ABC_FILE_RE.test(file.name) || isAbcText(text)) { importAbc(file.name, text); return; }
+    if (!isTextual(text)) { notText(); return; }
     if (isFullBackupText(text)) { msSay(T("mysongs.notSongBackup"), "warn"); return; }
     if (isNotesFile(text)) { msSay(T("notes.isNotes"), "warn"); return; }
     if (!msOkToLeave()) return;
