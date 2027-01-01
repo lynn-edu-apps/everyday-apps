@@ -301,7 +301,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon192.png">
 <link rel="icon" type="image/png" href="icon192.png">
-<title>Melodies by Ear v0.437</title>
+<title>Melodies by Ear v0.439</title>
 <style id="noteColorVars"></style><!-- v0.308: the note colors' variables, written by applyNoteColorVars -->
 <style>
   :root {
@@ -1994,7 +1994,7 @@
 <body>
 <main>
   <div class="app-top" data-screen="home">   <!-- v0.250: screens; the ? and gear show only in the Screens layout -->
-  <h1><span data-s="app.name"></span> <span class="ver">v0.437</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
+  <h1><span data-s="app.name"></span> <span class="ver">v0.439</span><span class="deploy-tag" id="deployTag" hidden></span></h1>
   <span class="top-btns"><button class="round-btn" id="homeHelp" aria-expanded="false" data-s-aria-label="screen.helpAria">?</button><button class="round-btn gear" id="homeGear" data-s-aria-label="screen.gearAria">&#x2699;&#xFE0E;</button></span>
   </div>
   <p class="home-tag" id="homeTag" data-screen="home" data-s="screen.tag"></p>
@@ -26650,6 +26650,7 @@ function pluckAt(midi, when, holdSec, out = ctx.destination, timbre = $("timbre"
 const LIVE_HOLD_MAX = 8;          // seconds: a held note's longest (plucked notes fade long before)
 // After letting go: the volume falls with this time constant (seconds; about
 // 5% left after three of them), then the note stops.
+const LIVE_HUSH = 0.02;      // v0.439: and when the next tapped note takes its place
 const LIVE_RING = { plucked: 0.4, held: 0.15 };     // plucked: ukulele, guitar and everything struck; held: winds, bowed strings, reeds
 // Higher keys a little louder (v0.147; Lynn's son: the high notes are far too
 // quiet): from C4 up, 1.5 dB more an octave, at most 4 dB (C7), which is the
@@ -26659,29 +26660,40 @@ function liveLift(freq) {
   const db = Math.min(LIVE_LIFT.maxDb, Math.max(0, LIVE_LIFT.dbPerOctave * Math.log2(freq / LIVE_LIFT.fromHz)));
   return Math.pow(10, db / 20);
 }
-function liveNote(midi, timbre = $("timbre").value) {
-  const when = ctx.currentTime;
+// o (v0.439, a tapped solfège note): out: where it goes, at the melody's own level (no lift); when: its start
+function liveNote(midi, timbre = $("timbre").value, o = {}) {
+  const when = o.when === undefined ? ctx.currentTime : o.when;
   const bus = ctx.createGain();
-  const lift = liveLift(freqOf(midi));
+  const lift = o.out ? 1 : liveLift(freqOf(midi));
   bus.gain.value = lift;
-  bus.connect(ctx.destination);
+  bus.connect(o.out || ctx.destination);
   const from = activeNodes.length;
   pluckAt(midi, when, LIVE_HOLD_MAX, bus, timbre);
   const sources = activeNodes.slice(from);
   if (!sources.length) throw new Error("no sound was started for note " + midi);
   const ring = heldSound(timbre) ? LIVE_RING.held : LIVE_RING.plucked;
   let released = false;
+  const end = (t, from, ringNow) => {
+    bus.gain.setValueAtTime(from, t);
+    bus.gain.setTargetAtTime(0, t, ringNow);
+    for (const src of sources) {
+      try { src.stop(t + ringNow * 5); }
+      catch (e) { if (e.name !== "InvalidStateError") reportError(T("err.audio", { where: "release", msg: e.message })); }
+    }
+  };
   return {
-    release() {
+    sources,
+    release(at = ctx.currentTime) {
       if (released) return;
       released = true;
-      const t = ctx.currentTime;
-      bus.gain.setValueAtTime(lift, t);
-      bus.gain.setTargetAtTime(0, t, ring);
-      for (const src of sources) {
-        try { src.stop(t + ring * 5); }
-        catch (e) { if (e.name !== "InvalidStateError") reportError(T("err.audio", { where: "release", msg: e.message })); }
-      }
+      end(at, lift, ring);
+    },
+    // v0.439: gone at once, without a click, whether it was let go or not
+    hush() {
+      const t = ctx.currentTime, now = bus.gain.value;
+      released = true;
+      bus.gain.cancelScheduledValues(t);
+      end(t, now, LIVE_HUSH);
     }
   };
 }
@@ -35877,11 +35889,13 @@ document.addEventListener("click", e => { const chip = e.target.closest(".n"); i
 
 // ---------- Tap a solfège chip to hear its note (v0.437, Lynn, chat #90) ----------
 // For a note that's hard to match: while nothing plays (Play along paused or stopped; Phrase Parrot waiting), a tap on
-// or near a chip plays its note as the song does (Transpose, Sound, the key at that place, your part) for CHIP_TAP.sec,
-// however short it is in the song, and lights it, with the piano's key and the fretboard's places when those are on.
+// or near a chip plays its note as the song does (Transpose, Sound, the key at that place, your part), held for
+// CHIP_TAP.sec whatever its length in the song, then ringing on, and lights it, with the piano's key and the fretboard's
+// places when those are on. v0.439 (Lynn, chat #92: "sluggish", and a run of taps made a slow melody): like the virtual
+// piano, it sounds at once and lights at once (not Sync's delay later), and the next tap takes its place.
 // A pause stays a pause. Chips are small (17 to 26 px wide, 20 tall, at 390 px), so the nearest one in the row answers,
 // up to CHIP_TAP.reach_y above or below it. It acts on the click: an iPhone can't start sound from a finger going down.
-const CHIP_TAP = { sec: 1.2, reach_y: 12, rowWeight: 8 };     // rowWeight: a pixel off the row counts as this many along it, so a tap stays in its row
+const CHIP_TAP = { sec: 0.4, reach_y: 12, rowWeight: 8 };     // rowWeight: a pixel off the row counts as this many along it, so a tap stays in its row
 // Every place a tap can mean in root's row of chips: the chip (or its copy under a staff), what lights, and its half steps
 // from do (null for a rest); grace notes have their own
 function chipSpots(root, items) {
@@ -35909,16 +35923,26 @@ function spotAt(spots, e) {
   }
   return best;
 }
+let tappedNote = null;      // { h: liveNote's handle, c: its engine }: the last one tapped
 function playSpot(spot, items) {
   if (spot.el.classList.contains("n")) peekChip(spot.el);
   if (spot.rel === null) return;      // a rest
   const midi = +$("doPitch").value + spot.rel;
-  ensureAudio(); stopAll({ keepPause: true });      // the note tapped before, or Play do's
-  const t0 = soundStart(0.12);
-  pluckAt(midi, t0, CHIP_TAP.sec, levelBus("melody"));
-  showAt(spot.chip, t0, CHIP_TAP.sec);
-  if (pianoHintsOn() && onScreen($("pianoPanel"))) { pianoShowNotes(items, null); pianoHint(spot.rel, t0, CHIP_TAP.sec); }
-  if (fbHintsOn() && onScreen($("fretPanel"))) { fbPrepare(items, null); fbHint(midi, t0, CHIP_TAP.sec); }
+  ensureAudio();
+  if (tappedNote && tappedNote.c === ctx) {      // the note tapped before fades in a moment (stopAll would cut it off, with a click)
+    tappedNote.h.hush();
+    activeNodes = activeNodes.filter(n => !tappedNote.h.sources.includes(n));
+  }
+  stopAll({ keepPause: true });      // Play do's note, and every light
+  const t0 = soundStart(0), running = ctx.state === "running" && ctx.currentTime > 0;
+  const h = liveNote(midi, $("timbre").value, { out: levelBus("melody"), when: t0 });
+  h.release(t0 + CHIP_TAP.sec);
+  tappedNote = { h, c: ctx };
+  // the light: with the tap, as a piano key's; only while the engine is still starting does it wait for the sound
+  const lit = running ? heardTime() - +$("visDelay").value / 1000 : t0 + 0.02;      // (its clock must have moved)
+  showAt(spot.chip, lit, CHIP_TAP.sec);
+  if (pianoHintsOn() && onScreen($("pianoPanel"))) { pianoShowNotes(items, null); pianoHint(spot.rel, lit, CHIP_TAP.sec); }
+  if (fbHintsOn() && onScreen($("fretPanel"))) { fbPrepare(items, null); fbHint(midi, lit, CHIP_TAP.sec); }
 }
 function chipTap(e, root, items) {
   const spot = spotAt(chipSpots(root, items), e);
